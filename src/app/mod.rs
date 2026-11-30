@@ -517,12 +517,38 @@ fn show_in_folder(file: &Path) {
 
 /// Opens a web page in the browser of the system.
 fn open_page(url: &str) {
+    // Only web pages: the address comes from outside (Twitch).
+    if !url.starts_with("https://") {
+        log::warning("Dirección de página no válida: no se abre");
+        return;
+    }
     #[cfg(windows)]
-    let result = std::process::Command::new("explorer").arg(url).spawn();
+    let opened = {
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+        let wide = |text: &str| text.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+        let (operation, address) = (wide("open"), wide(url));
+        // SAFETY: the texts end in zero and live during the call. Windows opens
+        // the address with the default browser (Explorer would take the `?` and
+        // `&` of the address for a folder).
+        let result = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                operation.as_ptr(),
+                address.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        // Above 32 is success.
+        result as usize > 32
+    };
     #[cfg(not(windows))]
-    let result = std::process::Command::new("xdg-open").arg(url).spawn();
-    if let Err(error) = result {
-        log::warning(&format!("No se pudo abrir el navegador: {error}"));
+    let opened = std::process::Command::new("xdg-open").arg(url).spawn().is_ok();
+    if !opened {
+        log::warning("No se pudo abrir el navegador");
     }
 }
 

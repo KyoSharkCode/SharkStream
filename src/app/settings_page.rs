@@ -205,6 +205,13 @@ impl SharkStreamApp {
                     ),
                     theme::TEXTO,
                 ));
+                ui.label(small(
+                    tr(
+                        "Si no se abrió, entra en www.twitch.tv/activate y escríbelo allí.",
+                        "If it did not open, go to www.twitch.tv/activate and type it there.",
+                    ),
+                    theme::TEXTO_SECUNDARIO,
+                ));
                 ui.add_space(4.0);
                 ui.label(RichText::new(code).font(theme::bold(26.0)).color(theme::ACENTO));
                 ui.add_space(4.0);
