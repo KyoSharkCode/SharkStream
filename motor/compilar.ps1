@@ -93,7 +93,7 @@ finally {
 
 Write-Host '== Reunir el resultado =='
 $origen = Join-Path $compilacion "rundir/$Configuracion"
-if (-not (Test-Path $origen)) { throw "No existe $origen: la compilación no dejó nada" }
+if (-not (Test-Path $origen)) { throw "No existe ${origen}: la compilación no dejó nada" }
 
 if (Test-Path $Salida) { Remove-Item $Salida -Recurse -Force }
 New-Item -ItemType Directory -Force $Salida | Out-Null
