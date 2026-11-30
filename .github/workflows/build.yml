@@ -1,0 +1,52 @@
+name: Compilación
+
+on:
+  push:
+    branches: [main, "claude/**"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  # El motor: libobs y sus módulos, sin la interfaz de OBS. Tarda, así que el
+  # resultado se guarda y solo se vuelve a compilar si cambia algo de motor/.
+  motor:
+    name: Motor (Windows)
+    # La imagen con Visual Studio 2026, la que pide la configuración de OBS 33.
+    runs-on: windows-2025-vs2026
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      # La versión exacta del motor (el commit del submódulo) forma parte de la clave.
+      - name: Versión del motor
+        id: motor
+        shell: pwsh
+        run: |
+          "commit=$(git rev-parse HEAD:motor/obs-studio)" >> $env:GITHUB_OUTPUT
+
+      - name: Motor ya compilado
+        id: guardado
+        uses: actions/cache@v4
+        with:
+          path: motor/salida
+          key: motor-x64-${{ steps.motor.outputs.commit }}-${{ hashFiles('motor/version.txt', 'motor/compilar.ps1') }}
+
+      - name: Compilar el motor
+        if: steps.guardado.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: ./motor/compilar.ps1
+
+      - name: Contenido
+        shell: pwsh
+        run: |
+          Get-Content motor/salida/VERSION-MOTOR.txt
+          Get-ChildItem motor/salida -Recurse -File |
+            ForEach-Object { '{0,10:N0}  {1}' -f $_.Length, (Resolve-Path -Relative $_.FullName) }
+
+      - name: Subir el motor
+        uses: actions/upload-artifact@v4
+        with:
+          name: SharkStream-motor-windows-x64
+          path: motor/salida
+          if-no-files-found: error

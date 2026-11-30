@@ -1,0 +1,4 @@
+[submodule "motor/obs-studio"]
+	path = motor/obs-studio
+	url = https://github.com/obsproject/obs-studio
+	shallow = true
