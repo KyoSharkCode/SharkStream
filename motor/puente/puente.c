@@ -217,6 +217,10 @@ void ss_engine_stop(void)
 		obs_scene_release(scene);
 		scene = NULL;
 	}
+	/* The sources are destroyed by the video and audio threads: they are given
+	 * the time to finish before the engine is shut down. */
+	while (obs_wait_for_destroy_queue()) {
+	}
 	obs_shutdown();
 }
 

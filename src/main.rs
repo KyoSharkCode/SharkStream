@@ -63,6 +63,11 @@ fn test_engine() -> ExitCode {
     // Long enough for the engine to compose some frames.
     std::thread::sleep(std::time::Duration::from_secs(2));
     drop(engine);
+    // An error of the engine that did not stop it is still something to fix.
+    if log::errors() > 0 {
+        log::warning(&format!("PRUEBA DEL MOTOR: terminó con {} errores en el registro", log::errors()));
+        return ExitCode::from(2);
+    }
     log::info("PRUEBA DEL MOTOR: correcta");
     ExitCode::SUCCESS
 }
