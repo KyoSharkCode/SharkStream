@@ -49,8 +49,19 @@ El plan por etapas y su estado están en `README.md`.
   retirarlas (`obs_source_remove`) antes de soltarlas.
 - La vista previa es una ventana hija sobre la que dibuja el motor (`src/preview.rs`); la
   interfaz no puede pintar encima de ella.
-- `SharkStream.exe --probar-motor` arranca el motor sin ventana y falla si el registro
-  tiene algún error; lo ejecuta el flujo de GitHub. Aquí (Linux) solo se puede comprobar
+- Canales de salida del motor: 0 la imagen (la escena), 1 el sonido del equipo y 2 el
+  micrófono (`wasapi_output_capture` / `wasapi_input_capture`, dispositivo `default`).
+  Todo lo que suena va a la mezcla 0, la que oyen la grabación y el directo.
+- Codificador de video: el primero disponible de `obs_nvenc_h264_tex`, `h264_texture_amf`,
+  `obs_qsv11_v2` y `obs_x264` (los de GPU solo se registran si la tarjeta está y funciona).
+- Grabación: salida `ffmpeg_muxer` (el proceso `obs-ffmpeg-mux`) en MP4 fragmentado, que
+  sigue siendo legible si se corta; CQP 20 o CRF 20, fotograma clave cada 2 s y AAC a
+  192 kbps. No `mp4_output`: avisa de que paró antes de terminar de escribir el archivo. Sus codificadores y su salida se
+  crean en la primera grabación y se reutilizan. Al cerrar la ventana durante una
+  grabación, primero se guarda.
+- `SharkStream.exe --probar-motor` arranca el motor sin ventana, graba tres segundos y
+  falla si el archivo no queda escrito o si el registro tiene algún error; lo ejecuta el
+  flujo de GitHub (allí no hay GPU: graba con x264). Aquí (Linux) solo se puede comprobar
   con `cargo test` y `cargo check --target x86_64-pc-windows-gnu`.
 - Pendiente para el instalador: el motor necesita el Visual C++ Redistributable.
 

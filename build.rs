@@ -38,6 +38,8 @@ fn main() {
         // `obsconfig.h`, written when the engine is configured.
         .include(built.join("include"))
         .std("c17")
+        // The texts of the bridge are UTF-8 («Micrófono»).
+        .flag_if_supported("/utf-8")
         .warnings(false)
         .compile("sharkstream_puente");
 

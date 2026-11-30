@@ -12,9 +12,9 @@ use std::process::ExitCode;
 
 use sharkstream::{i18n, log, paths};
 
-/// Starts the engine without a window, shows the screen for a moment and
-/// closes: the test the build runs to know the engine works. The result is the
-/// exit code and the details are in the log.
+/// Starts the engine without a window, shows the screen, records a few seconds
+/// and closes: the test the build runs to know the engine works. The result is
+/// the exit code and the details are in the log.
 const TEST_ENGINE_ARG: &str = "--probar-motor";
 
 fn main() -> ExitCode {
@@ -60,9 +60,17 @@ fn test_engine() -> ExitCode {
         Ok(()) => log::info("PRUEBA DEL MOTOR: pantalla en la escena"),
         Err(error) => log::warning(&format!("PRUEBA DEL MOTOR: sin pantalla ({})", error.message())),
     }
-    // Long enough for the engine to compose some frames.
-    std::thread::sleep(std::time::Duration::from_secs(2));
+    engine.start_sound();
+    match engine.encoder() {
+        Some(encoder) => log::info(&format!("PRUEBA DEL MOTOR: codificador {}", encoder.name())),
+        None => log::error("PRUEBA DEL MOTOR: sin codificador de video"),
+    }
+    let recorded = test_recording(&engine);
     drop(engine);
+    if let Err(problem) = recorded {
+        log::error(&format!("PRUEBA DEL MOTOR: la grabación falló ({problem})"));
+        return ExitCode::from(3);
+    }
     // An error of the engine that did not stop it is still something to fix.
     if log::errors() > 0 {
         log::warning(&format!("PRUEBA DEL MOTOR: terminó con {} errores en el registro", log::errors()));
@@ -70,4 +78,30 @@ fn test_engine() -> ExitCode {
     }
     log::info("PRUEBA DEL MOTOR: correcta");
     ExitCode::SUCCESS
+}
+
+/// Records three seconds into the data folder and checks the file is there.
+fn test_recording(engine: &engine::Engine) -> Result<(), String> {
+    use std::time::{Duration, Instant};
+
+    let folder = paths::data_dir().join("prueba-de-grabacion");
+    let file = engine.start_recording(&folder).map_err(|error| error.message())?;
+    std::thread::sleep(Duration::from_secs(3));
+    engine.stop_recording();
+    let waiting = Instant::now();
+    while engine.recording() {
+        if waiting.elapsed() > Duration::from_secs(20) {
+            return Err("no terminó de guardarse".into());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    engine.recording_end().map_err(|error| error.message())?;
+    let size =
+        std::fs::metadata(&file).map(|data| data.len()).map_err(|error| format!("{}: {error}", file.display()))?;
+    log::info(&format!("PRUEBA DEL MOTOR: grabación de {size} bytes en {}", file.display()));
+    let _ = std::fs::remove_dir_all(&folder);
+    if size == 0 {
+        return Err("el archivo quedó vacío".into());
+    }
+    Ok(())
 }

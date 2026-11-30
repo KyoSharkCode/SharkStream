@@ -40,8 +40,8 @@ respaldado por el OBS Project.**
 | Etapa | Qué incluye | Estado |
 | --- | --- | --- |
 | 0. Cimientos | Motor fijado y compilado en GitHub, licencia y créditos | Hecha |
-| 1. Primer latido | La aplicación arranca el motor y muestra la pantalla en la vista previa | En pruebas |
-| 2. Grabar y transmitir | Codificador de GPU, audio, grabación y directo en Twitch, con la cuenta conectada | Pendiente |
+| 1. Primer latido | La aplicación arranca el motor y muestra la pantalla en la vista previa | Hecha |
+| 2. Grabar y transmitir | Codificador de GPU, audio, grabación y directo en Twitch, con la cuenta conectada | En curso: la grabación, en pruebas; el directo, pendiente |
 | 3. Escenas y fuentes | Ventana, juego, cámara, imagen y navegador, con capas | Pendiente |
 | 4. Spout2 | Fuente propia para el avatar | Pendiente |
 | 5. Lienzo vertical | Una escena, dos disposiciones | Pendiente |
@@ -57,7 +57,8 @@ En un PC con Windows: primero el motor (ver [`motor/README.md`](motor/README.md)
 `cargo build --release`. El ejecutable tiene que quedar en `bin\64bit`, junto a `obs.dll`,
 dentro de la estructura del motor (`bin`, `core` y `data`).
 
-Si algo falla al usarla, el detalle queda en `%APPDATA%\SharkStream\registro.txt`.
+Las grabaciones se guardan en MP4 en la carpeta `Vídeos\SharkStream`. Si algo falla al
+usarla, el detalle queda en `%APPDATA%\SharkStream\registro.txt`.
 
 ```bash
 git clone --recurse-submodules --shallow-submodules https://github.com/KyoSharkCode/SharkStream

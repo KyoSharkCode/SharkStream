@@ -87,6 +87,123 @@ impl ScreenError {
     }
 }
 
+/// The two sounds every recording and stream carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sound {
+    /// What the computer plays: the game, music, alerts.
+    Desktop,
+    Microphone,
+}
+
+impl Sound {
+    pub const ALL: [Sound; 2] = [Sound::Desktop, Sound::Microphone];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Sound::Desktop => tr("Sonido del equipo", "Computer sound"),
+            Sound::Microphone => tr("Micrófono", "Microphone"),
+        }
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn index(self) -> i32 {
+        match self {
+            Sound::Desktop => 0,
+            Sound::Microphone => 1,
+        }
+    }
+}
+
+/// The video encoder in use: the one of the graphics card if there is one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Encoder {
+    Nvenc,
+    Amf,
+    QuickSync,
+    /// The processor: works everywhere, but takes it from the game.
+    X264,
+}
+
+impl Encoder {
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn from_id(id: &str) -> Option<Encoder> {
+        match id {
+            "obs_nvenc_h264_tex" => Some(Encoder::Nvenc),
+            "h264_texture_amf" => Some(Encoder::Amf),
+            "obs_qsv11_v2" => Some(Encoder::QuickSync),
+            "obs_x264" => Some(Encoder::X264),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Encoder::Nvenc => "NVENC",
+            Encoder::Amf => "AMF",
+            Encoder::QuickSync => "QuickSync",
+            Encoder::X264 => tr("x264 (procesador)", "x264 (processor)"),
+        }
+    }
+}
+
+/// Why a recording could not start, or ended badly.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub enum RecordingError {
+    /// The folder of the recordings could not be created.
+    Folder(String),
+    NoEncoder,
+    /// The encoders or the output could not be created.
+    NoOutput,
+    /// The engine refused to start it; the reason it gave, if any.
+    NotStarted(Option<String>),
+    /// It stopped by itself: the code of the engine and its reason.
+    Stopped(i32, Option<String>),
+}
+
+impl RecordingError {
+    pub fn message(&self) -> String {
+        let with_reason = |text: String, reason: &Option<String>| match reason {
+            Some(reason) => format!("{text} ({reason})"),
+            None => text,
+        };
+        match self {
+            RecordingError::Folder(folder) => trf(
+                "No se pudo crear la carpeta de las grabaciones: {}",
+                "The recordings folder could not be created: {}",
+                &[folder],
+            ),
+            RecordingError::NoEncoder => {
+                tr("No hay ningún codificador de video disponible.", "There is no video encoder available.").to_string()
+            }
+            RecordingError::NoOutput => {
+                tr("El motor no pudo preparar la grabación.", "The engine could not set up the recording.").to_string()
+            }
+            RecordingError::NotStarted(reason) => {
+                with_reason(tr("La grabación no pudo empezar.", "The recording could not start.").to_string(), reason)
+            }
+            RecordingError::Stopped(code, reason) => {
+                let text = match code {
+                    // OBS_OUTPUT_NO_SPACE
+                    -7 => tr("Se llenó el disco: la grabación se detuvo.", "The disk is full: the recording stopped."),
+                    // OBS_OUTPUT_BAD_PATH
+                    -1 => tr(
+                        "No se pudo escribir el archivo de la grabación.",
+                        "The recording file could not be written.",
+                    ),
+                    // OBS_OUTPUT_ENCODE_ERROR
+                    -8 => tr(
+                        "El codificador falló: la grabación se detuvo.",
+                        "The encoder failed: the recording stopped.",
+                    ),
+                    _ => tr("La grabación se detuvo por un error.", "The recording stopped because of an error."),
+                };
+                with_reason(text.to_string(), reason)
+            }
+        }
+    }
+}
+
 /// The engine, running. Dropping it shuts the engine down.
 pub struct Engine {
     version: String,
@@ -112,6 +229,9 @@ mod bridge {
 
     pub const SCREEN_NO_SOURCE: c_int = 1;
 
+    pub const RECORDING_NO_ENCODER: c_int = 1;
+    pub const RECORDING_NO_OUTPUT: c_int = 2;
+
     extern "C" {
         pub fn ss_set_log(log: LogFn, param: *mut c_void);
         pub fn ss_engine_start(
@@ -126,6 +246,15 @@ mod bridge {
         pub fn ss_engine_version() -> *const c_char;
         pub fn ss_show_screen() -> c_int;
         pub fn ss_engine_stop();
+        pub fn ss_audio_start() -> c_int;
+        pub fn ss_audio_set_muted(which: c_int, muted: bool);
+        pub fn ss_audio_muted(which: c_int) -> bool;
+        pub fn ss_audio_peak(which: c_int) -> f32;
+        pub fn ss_video_encoder() -> *const c_char;
+        pub fn ss_recording_start(folder: *const c_char, path: *mut c_char, path_size: usize) -> c_int;
+        pub fn ss_recording_stop();
+        pub fn ss_recording_active() -> bool;
+        pub fn ss_recording_result(error: *mut *const c_char) -> c_int;
         pub fn ss_preview_create(hwnd: *mut c_void, cx: u32, cy: u32, background: u32) -> *mut c_void;
         pub fn ss_preview_resize(preview: *mut c_void, cx: u32, cy: u32);
         pub fn ss_preview_destroy(preview: *mut c_void);
@@ -137,7 +266,11 @@ pub use bridge::{ss_preview_create, ss_preview_destroy, ss_preview_resize};
 
 /// What libobs logs goes to the log of SharkStream.
 #[cfg(windows)]
-unsafe extern "C" fn on_engine_log(level: std::ffi::c_int, text: *const std::ffi::c_char, _param: *mut std::ffi::c_void) {
+unsafe extern "C" fn on_engine_log(
+    level: std::ffi::c_int,
+    text: *const std::ffi::c_char,
+    _param: *mut std::ffi::c_void,
+) {
     if text.is_null() {
         return;
     }
@@ -179,7 +312,15 @@ impl Engine {
         // from the main thread, and stopped when `Engine` is dropped.
         let result = unsafe {
             bridge::ss_set_log(on_engine_log, std::ptr::null_mut());
-            bridge::ss_engine_start(locale.as_ptr(), config.as_ptr(), base_text.as_ptr(), WIDTH, HEIGHT, FPS, &mut detail)
+            bridge::ss_engine_start(
+                locale.as_ptr(),
+                config.as_ptr(),
+                base_text.as_ptr(),
+                WIDTH,
+                HEIGHT,
+                FPS,
+                &mut detail,
+            )
         };
         if result != bridge::OK {
             let error = match result {
@@ -212,6 +353,118 @@ impl Engine {
 }
 
 #[cfg(windows)]
+impl Engine {
+    /// Starts the sound of the computer and the microphone (the devices chosen
+    /// in Windows).
+    pub fn start_sound(&self) {
+        // SAFETY: the engine is running.
+        let created = unsafe { bridge::ss_audio_start() };
+        for sound in Sound::ALL {
+            if created & (1 << sound.index()) == 0 {
+                log::warning(&format!("No se pudo crear la fuente de sonido {sound:?}"));
+            }
+        }
+    }
+
+    pub fn set_muted(&self, sound: Sound, muted: bool) {
+        // SAFETY: the engine is running; an unknown sound is ignored.
+        unsafe { bridge::ss_audio_set_muted(sound.index(), muted) };
+    }
+
+    pub fn is_muted(&self, sound: Sound) -> bool {
+        // SAFETY: the engine is running.
+        unsafe { bridge::ss_audio_muted(sound.index()) }
+    }
+
+    /// The loudest peak of the last moment, in dB: from minus infinity
+    /// (silence) to 0 (the most there can be).
+    pub fn peak(&self, sound: Sound) -> f32 {
+        // SAFETY: the engine is running.
+        unsafe { bridge::ss_audio_peak(sound.index()) }
+    }
+
+    /// The video encoder that will be used, if there is any.
+    pub fn encoder(&self) -> Option<Encoder> {
+        // SAFETY: the engine is running; the text is static.
+        let id = unsafe { bridge::ss_video_encoder() };
+        if id.is_null() {
+            return None;
+        }
+        // SAFETY: a static text ended in zero.
+        let id = unsafe { std::ffi::CStr::from_ptr(id) }.to_string_lossy();
+        Encoder::from_id(&id)
+    }
+
+    /// Starts recording into `folder` (created if missing). Returns the file.
+    pub fn start_recording(&self, folder: &std::path::Path) -> Result<std::path::PathBuf, RecordingError> {
+        use std::ffi::{c_char, CStr, CString};
+
+        std::fs::create_dir_all(folder).map_err(|error| {
+            log::error(&format!("No se pudo crear {}: {error}", folder.display()));
+            RecordingError::Folder(folder.display().to_string())
+        })?;
+        let folder_text = CString::new(sharkstream::paths::for_engine(folder))
+            .map_err(|_| RecordingError::Folder(folder.display().to_string()))?;
+        let mut path = vec![0 as c_char; 2048];
+        // SAFETY: the engine is running; `path` has the size given.
+        let result = unsafe { bridge::ss_recording_start(folder_text.as_ptr(), path.as_mut_ptr(), path.len()) };
+        match result {
+            bridge::OK => {
+                // SAFETY: the bridge wrote a text ended in zero.
+                let path = unsafe { CStr::from_ptr(path.as_ptr()) }.to_string_lossy().into_owned();
+                // The engine writes it with forward slashes: rebuilt the Windows way.
+                let file = match std::path::Path::new(&path).file_name() {
+                    Some(name) => folder.join(name),
+                    None => std::path::PathBuf::from(&path),
+                };
+                log::info(&format!("Grabando en {}", file.display()));
+                Ok(file)
+            }
+            bridge::RECORDING_NO_ENCODER => Err(RecordingError::NoEncoder),
+            bridge::RECORDING_NO_OUTPUT => Err(RecordingError::NoOutput),
+            _ => Err(RecordingError::NotStarted(self.recording_result().1)),
+        }
+        .inspect_err(|error| log::error(&format!("La grabación no empezó: {error:?}")))
+    }
+
+    /// Asks the recording to end; it is over when [`Engine::recording`] says so.
+    pub fn stop_recording(&self) {
+        log::info("Deteniendo la grabación");
+        // SAFETY: the engine is running.
+        unsafe { bridge::ss_recording_stop() };
+    }
+
+    /// Whether a recording is running or still closing its file.
+    pub fn recording(&self) -> bool {
+        // SAFETY: the engine is running.
+        unsafe { bridge::ss_recording_active() }
+    }
+
+    /// How the last recording ended.
+    pub fn recording_end(&self) -> Result<(), RecordingError> {
+        match self.recording_result() {
+            (0, _) => Ok(()),
+            (code, reason) => {
+                log::error(&format!("La grabación terminó con el código {code}: {reason:?}"));
+                Err(RecordingError::Stopped(code, reason))
+            }
+        }
+    }
+
+    /// The code of the last stop and the reason the engine gave, if any.
+    fn recording_result(&self) -> (i32, Option<String>) {
+        let mut error = std::ptr::null();
+        // SAFETY: the engine is running; the text belongs to the engine and is
+        // copied right away.
+        let code = unsafe { bridge::ss_recording_result(&mut error) };
+        let reason = (!error.is_null())
+            .then(|| unsafe { std::ffi::CStr::from_ptr(error) }.to_string_lossy().into_owned())
+            .filter(|reason| !reason.is_empty());
+        (code, reason)
+    }
+}
+
+#[cfg(windows)]
 impl Drop for Engine {
     fn drop(&mut self) {
         log::info("Cerrando el motor");
@@ -229,5 +482,35 @@ impl Engine {
 
     pub fn show_screen(&self) -> Result<(), ScreenError> {
         Err(ScreenError::NoSource)
+    }
+
+    pub fn start_sound(&self) {}
+
+    pub fn set_muted(&self, _sound: Sound, _muted: bool) {}
+
+    pub fn is_muted(&self, _sound: Sound) -> bool {
+        false
+    }
+
+    pub fn peak(&self, _sound: Sound) -> f32 {
+        f32::NEG_INFINITY
+    }
+
+    pub fn encoder(&self) -> Option<Encoder> {
+        None
+    }
+
+    pub fn start_recording(&self, _folder: &std::path::Path) -> Result<std::path::PathBuf, RecordingError> {
+        Err(RecordingError::NoEncoder)
+    }
+
+    pub fn stop_recording(&self) {}
+
+    pub fn recording(&self) -> bool {
+        false
+    }
+
+    pub fn recording_end(&self) -> Result<(), RecordingError> {
+        Ok(())
     }
 }

@@ -9,7 +9,11 @@
 #include <obs.h>
 #include <graphics/vec2.h>
 #include <util/base.h>
+#include <util/bmem.h>
+#include <util/platform.h>
+#include <util/threading.h>
 
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -40,6 +44,37 @@ static void *log_param;
 
 static obs_scene_t *scene;
 static obs_source_t *screen;
+
+/* Results of ss_recording_start. */
+#define SS_RECORDING_NO_ENCODER 1
+#define SS_RECORDING_NO_OUTPUT 2
+#define SS_RECORDING_NOT_STARTED 3
+
+/* The sound: what the computer plays and the microphone, each with its meter.
+ * They go to the output channels 1 and 2 (0 is the picture), so every
+ * recording and stream hears both. */
+#define SS_AUDIO_DESKTOP 0
+#define SS_AUDIO_MICROPHONE 1
+#define SS_AUDIO_COUNT 2
+
+struct audio {
+	obs_source_t *source;
+	obs_volmeter_t *meter;
+	/* The loudest peak of the last update, in dB: the bits of a float, since
+	 * the meter writes it from the audio thread. */
+	volatile long peak;
+};
+
+static struct audio audio[SS_AUDIO_COUNT];
+
+/* The recording: its encoders and output are made on the first recording and
+ * kept for the next ones. */
+static const char *video_encoder_id;
+static obs_encoder_t *recording_video;
+static obs_encoder_t *recording_audio;
+static obs_output_t *recording;
+/* The code of the last stop of the recording (OBS_OUTPUT_…). */
+static volatile long recording_stop_code;
 
 static void on_log(int level, const char *format, va_list args, void *param)
 {
@@ -206,8 +241,312 @@ int ss_show_screen(void)
 	return SS_OK;
 }
 
+/* ---- Sound ---- */
+
+static void store_peak(volatile long *slot, float value)
+{
+	long bits;
+
+	memcpy(&bits, &value, sizeof(bits));
+	os_atomic_set_long(slot, bits);
+}
+
+static float load_peak(const volatile long *slot)
+{
+	long bits = os_atomic_load_long(slot);
+	float value;
+
+	memcpy(&value, &bits, sizeof(value));
+	return value;
+}
+
+static void on_levels(void *param, const float magnitude[MAX_AUDIO_CHANNELS], const float peak[MAX_AUDIO_CHANNELS],
+		      const float input_peak[MAX_AUDIO_CHANNELS])
+{
+	struct audio *entry = param;
+	float loudest = -INFINITY;
+
+	(void)magnitude;
+	(void)input_peak;
+	/* The mix is stereo: two channels. */
+	for (int i = 0; i < 2; i++) {
+		if (peak[i] > loudest)
+			loudest = peak[i];
+	}
+	store_peak(&entry->peak, loudest);
+}
+
+static bool add_audio(int which, const char *type, const char *name, uint32_t channel)
+{
+	struct audio *entry = &audio[which];
+
+	store_peak(&entry->peak, -INFINITY);
+
+	obs_data_t *settings = obs_data_create();
+	/* The device chosen in Windows, following it if it changes. */
+	obs_data_set_string(settings, "device_id", "default");
+	entry->source = obs_source_create(type, name, settings, NULL);
+	obs_data_release(settings);
+	if (!entry->source)
+		return false;
+
+	entry->meter = obs_volmeter_create(OBS_FADER_LOG);
+	obs_volmeter_attach_source(entry->meter, entry->source);
+	obs_volmeter_add_callback(entry->meter, on_levels, entry);
+
+	obs_set_output_source(channel, entry->source);
+	return true;
+}
+
+/* Starts the sound of the computer and the microphone. Returns a bit for each
+ * one that could be created (1 the computer, 2 the microphone). */
+int ss_audio_start(void)
+{
+	int created = 0;
+
+	if (!audio[SS_AUDIO_DESKTOP].source &&
+	    add_audio(SS_AUDIO_DESKTOP, "wasapi_output_capture", "Sonido del equipo", 1))
+		created |= 1;
+	if (!audio[SS_AUDIO_MICROPHONE].source &&
+	    add_audio(SS_AUDIO_MICROPHONE, "wasapi_input_capture", "Micrófono", 2))
+		created |= 2;
+	return created;
+}
+
+static obs_source_t *audio_source(int which)
+{
+	return which >= 0 && which < SS_AUDIO_COUNT ? audio[which].source : NULL;
+}
+
+void ss_audio_set_muted(int which, bool muted)
+{
+	obs_source_t *source = audio_source(which);
+	if (source)
+		obs_source_set_muted(source, muted);
+}
+
+bool ss_audio_muted(int which)
+{
+	obs_source_t *source = audio_source(which);
+	return source ? obs_source_muted(source) : false;
+}
+
+/* The loudest peak of the last moment, in dB (-inf in silence, 0 at most). */
+float ss_audio_peak(int which)
+{
+	return audio_source(which) ? load_peak(&audio[which].peak) : -INFINITY;
+}
+
+static void stop_audio(void)
+{
+	for (int i = 0; i < SS_AUDIO_COUNT; i++) {
+		struct audio *entry = &audio[i];
+
+		if (entry->meter) {
+			obs_volmeter_remove_callback(entry->meter, on_levels, entry);
+			obs_volmeter_detach_source(entry->meter);
+			obs_volmeter_destroy(entry->meter);
+			entry->meter = NULL;
+		}
+		if (entry->source) {
+			obs_set_output_source(1 + i, NULL);
+			obs_source_release(entry->source);
+			entry->source = NULL;
+		}
+	}
+}
+
+/* ---- Encoders ---- */
+
+/* The video encoders, best first: those of the graphics card (NVIDIA, AMD,
+ * Intel) and, without one, the processor. The engine only registers the ones of
+ * a card that is present and works. */
+static const char *const video_encoders[] = {
+	"obs_nvenc_h264_tex",
+	"h264_texture_amf",
+	"obs_qsv11_v2",
+	"obs_x264",
+};
+
+static bool has_encoder_type(const char *wanted)
+{
+	const char *id;
+
+	for (size_t i = 0; obs_enum_encoder_types(i, &id); i++) {
+		if (strcmp(id, wanted) == 0)
+			return true;
+	}
+	return false;
+}
+
+/* The id of the video encoder SharkStream uses, or NULL if there is none. */
+const char *ss_video_encoder(void)
+{
+	if (video_encoder_id)
+		return video_encoder_id;
+	for (size_t i = 0; i < sizeof(video_encoders) / sizeof(video_encoders[0]); i++) {
+		if (has_encoder_type(video_encoders[i])) {
+			video_encoder_id = video_encoders[i];
+			break;
+		}
+	}
+	return video_encoder_id;
+}
+
+/* High quality for a recording that will be edited: constant quality and a
+ * keyframe every two seconds, so the editor can jump around the video. */
+static obs_data_t *recording_video_settings(const char *id)
+{
+	obs_data_t *settings = obs_data_create();
+
+	obs_data_set_int(settings, "keyint_sec", 2);
+	obs_data_set_string(settings, "profile", "high");
+	if (strcmp(id, "obs_x264") == 0) {
+		obs_data_set_string(settings, "rate_control", "CRF");
+		obs_data_set_int(settings, "crf", 20);
+		obs_data_set_string(settings, "preset", "veryfast");
+	} else if (strcmp(id, "h264_texture_amf") == 0) {
+		obs_data_set_string(settings, "rate_control", "CQP");
+		obs_data_set_int(settings, "cqp", 20);
+		obs_data_set_string(settings, "preset", "quality");
+	} else {
+		/* NVENC and QuickSync. */
+		obs_data_set_string(settings, "rate_control", "CQP");
+		obs_data_set_int(settings, "cqp", 20);
+	}
+	return settings;
+}
+
+/* ---- Recording ---- */
+
+static void on_recording_stop(void *param, calldata_t *data)
+{
+	(void)param;
+	os_atomic_set_long(&recording_stop_code, (long)calldata_int(data, "code"));
+}
+
+static bool prepare_recording(void)
+{
+	if (recording)
+		return true;
+
+	const char *id = ss_video_encoder();
+	if (!id)
+		return false;
+
+	obs_data_t *settings = recording_video_settings(id);
+	recording_video = obs_video_encoder_create(id, "Grabación (video)", settings, NULL);
+	obs_data_release(settings);
+
+	settings = obs_data_create();
+	obs_data_set_int(settings, "bitrate", 192);
+	/* Mix 0: everything that sounds. */
+	recording_audio = obs_audio_encoder_create("ffmpeg_aac", "Grabación (audio)", settings, 0, NULL);
+	obs_data_release(settings);
+
+	/* The file is written by a process of its own (obs-ffmpeg-mux), and the
+	 * recording only counts as stopped once that process has closed it. */
+	recording = obs_output_create("ffmpeg_muxer", "Grabación", NULL, NULL);
+	if (!recording_video || !recording_audio || !recording)
+		return false;
+
+	obs_encoder_set_video(recording_video, obs_get_video());
+	obs_encoder_set_audio(recording_audio, obs_get_audio());
+	obs_output_set_video_encoder(recording, recording_video);
+	obs_output_set_audio_encoder(recording, recording_audio, 0);
+	signal_handler_connect(obs_output_get_signal_handler(recording), "stop", on_recording_stop, NULL);
+	return true;
+}
+
+static void release_recording(void)
+{
+	if (recording) {
+		if (obs_output_active(recording)) {
+			/* Closing in the middle of a recording: it is finished properly,
+			 * waiting a little for the file to be written. */
+			obs_output_stop(recording);
+			for (int i = 0; i < 1000 && obs_output_active(recording); i++)
+				os_sleep_ms(10);
+			if (obs_output_active(recording))
+				obs_output_force_stop(recording);
+		}
+		signal_handler_disconnect(obs_output_get_signal_handler(recording), "stop", on_recording_stop, NULL);
+		obs_output_release(recording);
+		recording = NULL;
+	}
+	if (recording_video) {
+		obs_encoder_release(recording_video);
+		recording_video = NULL;
+	}
+	if (recording_audio) {
+		obs_encoder_release(recording_audio);
+		recording_audio = NULL;
+	}
+	video_encoder_id = NULL;
+}
+
+/* Starts recording into the folder `folder` (forward slashes, already created).
+ * The path of the new file is written to `path`. */
+int ss_recording_start(const char *folder, char *path, size_t path_size)
+{
+	if (path && path_size)
+		path[0] = '\0';
+	if (!ss_video_encoder())
+		return SS_RECORDING_NO_ENCODER;
+	if (!prepare_recording())
+		return SS_RECORDING_NO_OUTPUT;
+	if (obs_output_active(recording))
+		return SS_OK;
+
+	char *name = os_generate_formatted_filename("mp4", true, "SharkStream %CCYY-%MM-%DD %hh-%mm-%ss");
+	char file[1024];
+	snprintf(file, sizeof(file), "%s/%s", folder, name);
+	bfree(name);
+	if (path && path_size)
+		snprintf(path, path_size, "%s", file);
+
+	obs_data_t *settings = obs_data_create();
+	obs_data_set_string(settings, "path", file);
+	/* Fragmented MP4: it stays readable even if the computer goes down in the
+	 * middle of a recording. */
+	obs_data_set_string(settings, "muxer_settings", "movflags=frag_keyframe+empty_moov+delay_moov");
+	obs_output_update(recording, settings);
+	obs_data_release(settings);
+
+	os_atomic_set_long(&recording_stop_code, OBS_OUTPUT_SUCCESS);
+	if (!obs_output_start(recording))
+		return SS_RECORDING_NOT_STARTED;
+	return SS_OK;
+}
+
+/* Asks the recording to end. It goes on until the file is closed: see
+ * ss_recording_active. */
+void ss_recording_stop(void)
+{
+	if (recording)
+		obs_output_stop(recording);
+}
+
+/* Whether the recording is running (or still closing its file). */
+bool ss_recording_active(void)
+{
+	return recording ? obs_output_active(recording) : false;
+}
+
+/* How the last recording ended (OBS_OUTPUT_SUCCESS, or the code of the
+ * error) and, if the engine gave one, the reason, in English. */
+int ss_recording_result(const char **error)
+{
+	if (error)
+		*error = recording ? obs_output_get_last_error(recording) : NULL;
+	return (int)os_atomic_load_long(&recording_stop_code);
+}
+
 void ss_engine_stop(void)
 {
+	/* What uses the picture and the sound goes first. */
+	release_recording();
+	stop_audio();
 	obs_set_output_source(0, NULL);
 	if (screen) {
 		obs_source_release(screen);

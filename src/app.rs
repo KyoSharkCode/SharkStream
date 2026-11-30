@@ -1,11 +1,14 @@
 //! The window of SharkStream.
 
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
 use eframe::egui::{self, vec2, Align, Color32, Layout, Rect, RichText, Stroke, StrokeKind, Ui};
 
 use sharkstream::i18n::{tr, trf};
-use sharkstream::log;
+use sharkstream::{log, paths};
 
-use crate::engine::{Engine, EngineError, ScreenError, FPS, HEIGHT, WIDTH};
+use crate::engine::{Encoder, Engine, EngineError, ScreenError, Sound, FPS, HEIGHT, WIDTH};
 #[cfg(windows)]
 use crate::preview::{Area, Preview};
 use crate::theme;
@@ -17,6 +20,30 @@ fn small(text: impl Into<String>, color: Color32) -> RichText {
     RichText::new(text).font(theme::body(theme::TAM_TEXTO_PEQUENO)).color(color)
 }
 
+/// The lowest level the meters show, in dB: below it, silence.
+const METER_FLOOR_DB: f32 = -60.0;
+/// How fast the meters fall, in dB per second.
+const METER_FALL_DB: f32 = 20.0;
+
+/// Where the recording is.
+enum Recording {
+    Off,
+    On {
+        file: PathBuf,
+        since: Instant,
+    },
+    /// Stopped, while the engine finishes writing the file.
+    Saving {
+        file: PathBuf,
+    },
+}
+
+/// What happened to the last recording, shown under the controls.
+enum Notice {
+    Saved(PathBuf),
+    Failed(String),
+}
+
 pub struct SharkStreamApp {
     // The preview is declared before the engine so it is dropped first.
     #[cfg(windows)]
@@ -26,6 +53,15 @@ pub struct SharkStreamApp {
     preview_failed: bool,
     engine: Result<Engine, EngineError>,
     screen: Result<(), ScreenError>,
+    encoder: Option<Encoder>,
+    recording: Recording,
+    notice: Option<Notice>,
+    /// The window was asked to close during a recording: it closes once the
+    /// file is saved.
+    close_when_saved: bool,
+    /// The level shown by each meter (0 to 1), which falls slowly.
+    levels: [f32; 2],
+    last_frame: Instant,
 }
 
 impl SharkStreamApp {
@@ -40,6 +76,15 @@ impl SharkStreamApp {
         if let Err(error) = screen {
             log::error(&format!("No se pudo mostrar la pantalla: {error:?}"));
         }
+        let encoder = engine.as_ref().ok().and_then(|engine| {
+            engine.start_sound();
+            let encoder = engine.encoder();
+            match encoder {
+                Some(encoder) => log::info(&format!("Codificador de video: {}", encoder.name())),
+                None => log::error("No hay ningún codificador de video"),
+            }
+            encoder
+        });
         Self {
             #[cfg(windows)]
             preview: None,
@@ -47,6 +92,77 @@ impl SharkStreamApp {
             preview_failed: false,
             engine,
             screen,
+            encoder,
+            recording: Recording::Off,
+            notice: None,
+            close_when_saved: false,
+            levels: [0.0; 2],
+            last_frame: Instant::now(),
+        }
+    }
+
+    // ---- Recording ----
+
+    fn start_recording(&mut self) {
+        let Ok(engine) = &self.engine else { return };
+        self.notice = None;
+        match engine.start_recording(&paths::recordings_dir()) {
+            Ok(file) => self.recording = Recording::On { file, since: Instant::now() },
+            Err(error) => self.notice = Some(Notice::Failed(error.message())),
+        }
+    }
+
+    fn stop_recording(&mut self) {
+        let Ok(engine) = &self.engine else { return };
+        if let Recording::On { file, .. } = std::mem::replace(&mut self.recording, Recording::Off) {
+            engine.stop_recording();
+            self.recording = Recording::Saving { file };
+        }
+    }
+
+    /// Notices when the engine has finished a recording, asked or not.
+    fn follow_recording(&mut self, ctx: &egui::Context) {
+        let Ok(engine) = &self.engine else { return };
+        if matches!(self.recording, Recording::Off) || engine.recording() {
+            return;
+        }
+        let file = match std::mem::replace(&mut self.recording, Recording::Off) {
+            Recording::On { file, .. } | Recording::Saving { file } => file,
+            Recording::Off => return,
+        };
+        self.notice = Some(match engine.recording_end() {
+            Ok(()) => {
+                log::info(&format!("Grabación guardada: {}", file.display()));
+                Notice::Saved(file)
+            }
+            Err(error) => Notice::Failed(error.message()),
+        });
+        if self.close_when_saved {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    /// Closing the window during a recording first saves it.
+    fn guard_close(&mut self, ctx: &egui::Context) {
+        if !ctx.input(|input| input.viewport().close_requested()) || matches!(self.recording, Recording::Off) {
+            return;
+        }
+        log::info("Cerrar pedido durante la grabación: primero se guarda");
+        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        self.close_when_saved = true;
+        self.stop_recording();
+    }
+
+    /// Lets the meters rise at once and fall slowly.
+    fn update_levels(&mut self) {
+        let elapsed = self.last_frame.elapsed().as_secs_f32();
+        self.last_frame = Instant::now();
+        let Ok(engine) = &self.engine else { return };
+        let fall = elapsed * METER_FALL_DB / -METER_FLOOR_DB;
+        for (shown, sound) in self.levels.iter_mut().zip(Sound::ALL) {
+            let peak = engine.peak(sound);
+            let level = if peak.is_finite() { (1.0 - peak / METER_FLOOR_DB).clamp(0.0, 1.0) } else { 0.0 };
+            *shown = level.max(*shown - fall);
         }
     }
 
@@ -72,12 +188,99 @@ impl SharkStreamApp {
             (Err(_), _) => (tr("Motor detenido", "Engine stopped").to_string(), theme::ERROR),
             (Ok(_), Err(_)) => (tr("Motor en marcha · sin pantalla", "Engine running · no screen").to_string(), theme::AVISO),
             (Ok(_), Ok(())) => {
-                let text = trf(
+                let mut text = trf(
                     "Motor en marcha · {} × {} · {} fps",
                     "Engine running · {} × {} · {} fps",
                     &[&WIDTH.to_string(), &HEIGHT.to_string(), &FPS.to_string()],
                 );
+                if let Some(encoder) = self.encoder {
+                    text = format!("{text} · {}", encoder.name());
+                }
                 (text, theme::ACENTO)
+            }
+        }
+    }
+
+    /// The sound meters and the recording button, under the preview.
+    fn controls(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            for (index, sound) in Sound::ALL.into_iter().enumerate() {
+                self.sound_strip(ui, sound, self.levels[index]);
+                ui.add_space(20.0);
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| self.record_button(ui));
+        });
+        if let Some(notice) = &self.notice {
+            let mut open = None;
+            ui.horizontal(|ui| match notice {
+                Notice::Saved(file) => {
+                    let name = file.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+                    ui.label(small(trf("Grabación guardada: {}", "Recording saved: {}", &[&name]), theme::TEXTO));
+                    if widgets::text_button(ui, tr("Mostrar en la carpeta", "Show in folder"), theme::ACENTO).clicked()
+                    {
+                        open = Some(file.clone());
+                    }
+                }
+                Notice::Failed(message) => {
+                    ui.label(small(message, theme::ERROR));
+                    if widgets::text_button(ui, tr("Abrir el registro", "Open the log"), theme::TEXTO_SECUNDARIO)
+                        .clicked()
+                    {
+                        open_log();
+                    }
+                }
+            });
+            if let Some(file) = open {
+                show_in_folder(&file);
+            }
+        }
+    }
+
+    /// The name of a sound, its meter and the button to mute it.
+    fn sound_strip(&self, ui: &mut Ui, sound: Sound, level: f32) {
+        let Ok(engine) = &self.engine else { return };
+        let muted = engine.is_muted(sound);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.label(small(sound.name(), theme::TEXTO_SECUNDARIO));
+            ui.horizontal(|ui| {
+                widgets::meter(ui, 150.0, level, muted);
+                let (text, color) = if muted {
+                    (tr("Activar", "Unmute"), theme::AVISO)
+                } else {
+                    (tr("Silenciar", "Mute"), theme::TEXTO_SECUNDARIO)
+                };
+                if widgets::text_button(ui, text, color).clicked() {
+                    log::info(&format!("{sound:?}: {}", if muted { "activado" } else { "silenciado" }));
+                    engine.set_muted(sound, !muted);
+                }
+            });
+        });
+    }
+
+    fn record_button(&mut self, ui: &mut Ui) {
+        let ready = self.engine.is_ok() && self.encoder.is_some();
+        match &self.recording {
+            Recording::Off => {
+                let hint = trf(
+                    "Graba en MP4 en la carpeta {}",
+                    "Records MP4 into the folder {}",
+                    &[&paths::recordings_dir().display().to_string()],
+                );
+                if widgets::button(ui, tr("Grabar", "Record"), ButtonKind::Primary, ready).on_hover_text(hint).clicked()
+                {
+                    self.start_recording();
+                }
+            }
+            Recording::On { since, .. } => {
+                let elapsed = clock(since.elapsed());
+                if widgets::button(ui, tr("Detener grabación", "Stop recording"), ButtonKind::Stop, true).clicked() {
+                    self.stop_recording();
+                }
+                ui.label(RichText::new(format!("● {elapsed}")).font(theme::bold(theme::TAM_TEXTO)).color(theme::ERROR));
+            }
+            Recording::Saving { .. } => {
+                widgets::button(ui, tr("Guardando…", "Saving…"), ButtonKind::Primary, false);
             }
         }
     }
@@ -201,6 +404,32 @@ impl SharkStreamApp {
     fn place_preview(&mut self, _ui: &mut Ui, _canvas: Rect, _frame: &eframe::Frame) {}
 }
 
+/// A duration as a clock: 1:02:03, or 02:03 under an hour.
+fn clock(duration: Duration) -> String {
+    let seconds = duration.as_secs();
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes:02}:{seconds:02}")
+    }
+}
+
+/// Opens the folder of `file` with the file selected.
+fn show_in_folder(file: &Path) {
+    #[cfg(windows)]
+    let result = {
+        use std::os::windows::process::CommandExt;
+        // Explorer wants the path quoted after the comma, not the whole argument.
+        std::process::Command::new("explorer").raw_arg(format!("/select,\"{}\"", file.display())).spawn()
+    };
+    #[cfg(not(windows))]
+    let result = std::process::Command::new("xdg-open").arg(file.parent().unwrap_or(file)).spawn();
+    if let Err(error) = result {
+        log::warning(&format!("No se pudo abrir la carpeta: {error}"));
+    }
+}
+
 /// Opens the log with the program the system uses for text files.
 fn open_log() {
     let Some(file) = log::path() else { return };
@@ -215,6 +444,15 @@ fn open_log() {
 
 impl eframe::App for SharkStreamApp {
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.guard_close(&ctx);
+        self.follow_recording(&ctx);
+        self.update_levels();
+        if self.engine.is_ok() {
+            // The meters and the clock move on their own.
+            ctx.request_repaint_after(Duration::from_millis(33));
+        }
+
         ui.painter().rect_filled(ui.max_rect(), 0.0, theme::FONDO);
         egui::Panel::top("cabecera")
             .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(16, 12)))
@@ -224,6 +462,12 @@ impl eframe::App for SharkStreamApp {
             .frame(egui::Frame::NONE.inner_margin(egui::Margin { left: 16, right: 16, top: 8, bottom: 10 }))
             .show_separator_line(false)
             .show(ui, |ui| self.footer(ui));
+        if self.engine.is_ok() {
+            egui::Panel::bottom("controles")
+                .frame(egui::Frame::NONE.inner_margin(egui::Margin { left: 16, right: 16, top: 10, bottom: 2 }))
+                .show_separator_line(false)
+                .show(ui, |ui| self.controls(ui));
+        }
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.inner_margin(egui::Margin { left: 16, right: 16, top: 0, bottom: 0 }))
             .show(ui, |ui| self.central(ui, frame));
@@ -231,5 +475,17 @@ impl eframe::App for SharkStreamApp {
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         theme::FONDO.to_normalized_gamma_f32()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clock_shows_hours_only_when_needed() {
+        assert_eq!(clock(Duration::from_secs(0)), "00:00");
+        assert_eq!(clock(Duration::from_secs(125)), "02:05");
+        assert_eq!(clock(Duration::from_secs(3723)), "1:02:03");
     }
 }

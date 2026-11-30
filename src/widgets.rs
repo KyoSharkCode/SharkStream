@@ -12,6 +12,8 @@ pub enum ButtonKind {
     /// Any other action: transparent with a quiet border.
     #[allow(dead_code)]
     Plain,
+    /// Ends something that is running (a recording, a stream).
+    Stop,
 }
 
 /// A button with the style of the theme.
@@ -19,6 +21,7 @@ pub fn button(ui: &mut Ui, text: &str, kind: ButtonKind, enabled: bool) -> Respo
     let accent = match kind {
         ButtonKind::Primary => Some(theme::ACENTO),
         ButtonKind::Plain => None,
+        ButtonKind::Stop => Some(theme::ERROR),
     };
     let color = accent.unwrap_or(theme::TEXTO);
     let font = if accent.is_some() { theme::bold(theme::TAM_TEXTO) } else { theme::body(theme::TAM_TEXTO) };
@@ -63,3 +66,33 @@ pub fn text_button(ui: &mut Ui, text: &str, color: Color32) -> Response {
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
+/// Where a level meter turns yellow and red, as a fraction of the bar.
+const METER_YELLOW: f32 = 40.0 / 60.0; // -20 dB
+const METER_RED: f32 = 51.0 / 60.0; // -9 dB
+
+/// A sound level meter: `level` from 0 (silence) to 1 (the loudest). Grey when
+/// the sound is muted.
+pub fn meter(ui: &mut Ui, width: f32, level: f32, muted: bool) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 8.0), Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        painter.rect_filled(rect, 3.0, theme::PANEL_ELEVADO);
+        let level = level.clamp(0.0, 1.0);
+        let segments = [
+            (0.0, METER_YELLOW, theme::ACENTO),
+            (METER_YELLOW, METER_RED, theme::AVISO),
+            (METER_RED, 1.0, theme::ERROR),
+        ];
+        for (start, end, color) in segments {
+            if level <= start {
+                break;
+            }
+            let color = if muted { theme::TEXTO_SECUNDARIO.gamma_multiply(0.5) } else { color };
+            let left = rect.left() + rect.width() * start;
+            let right = rect.left() + rect.width() * level.min(end);
+            let part = eframe::egui::Rect::from_min_max(pos2(left, rect.top()), pos2(right, rect.bottom()));
+            painter.rect_filled(part, 2.0, color);
+        }
+    }
+    response
+}
