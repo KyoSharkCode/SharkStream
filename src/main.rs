@@ -5,11 +5,13 @@ mod app;
 mod engine;
 #[cfg(windows)]
 mod preview;
+mod stage;
 mod theme;
 mod widgets;
 
 use std::process::ExitCode;
 
+use sharkstream::scenes::{Collection, Kind};
 use sharkstream::{i18n, log, paths};
 
 /// Starts the engine without a window, shows the screen, records a few seconds
@@ -54,15 +56,20 @@ fn test_engine() -> ExitCode {
         }
     };
     log::info(&format!("PRUEBA DEL MOTOR: en marcha, libobs {}", engine.version()));
-    // A machine without a monitor (the build server) is not a failure of the engine.
-    match engine.show_screen("") {
-        Ok(()) => log::info("PRUEBA DEL MOTOR: pantalla en la escena"),
-        Err(error) => log::warning(&format!("PRUEBA DEL MOTOR: sin pantalla ({})", error.message())),
+    // One scene with a layer of each kind, built as the window does (without
+    // saving anything).
+    let mut stage = stage::Stage::build(&engine, Collection::first("")).without_saving();
+    for kind in Kind::ALL {
+        if !engine.has_type(kind.engine_type()) {
+            log::error(&format!("PRUEBA DEL MOTOR: falta el tipo de fuente {}", kind.engine_type()));
+        } else if let Err(problem) = stage.add_layer(&engine, kind) {
+            log::error(&format!("PRUEBA DEL MOTOR: {problem}"));
+        }
     }
+    log::info(&format!("PRUEBA DEL MOTOR: escena con {} capas", stage.layers().len()));
     engine.start_sound("", "");
     log::info(&format!(
-        "PRUEBA DEL MOTOR: {} monitores, {} salidas de sonido, {} micrófonos",
-        engine.monitors().len(),
+        "PRUEBA DEL MOTOR: {} salidas de sonido, {} micrófonos",
         engine.devices(engine::Sound::Desktop).len(),
         engine.devices(engine::Sound::Microphone).len()
     ));
@@ -71,6 +78,7 @@ fn test_engine() -> ExitCode {
         None => log::error("PRUEBA DEL MOTOR: sin codificador de video"),
     }
     let recorded = test_recording(&engine);
+    stage.release(&engine);
     drop(engine);
     if let Err(problem) = recorded {
         log::error(&format!("PRUEBA DEL MOTOR: la grabación falló ({problem})"));

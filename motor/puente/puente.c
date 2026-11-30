@@ -25,10 +25,6 @@
 #define SS_VIDEO_FAILED 3
 #define SS_MODULES_FAILED 4
 
-/* Results of ss_show_screen. */
-#define SS_SCREEN_NO_SOURCE 1
-#define SS_SCREEN_NO_MONITOR 2
-
 /* The modules that are built for SharkStream (motor/compilar.ps1). They are
  * loaded one by one: the loader of libobs for its own modules stops at the first
  * one of OBS's full list that is missing. */
@@ -42,8 +38,6 @@ typedef void (*ss_log_fn)(int level, const char *text, void *param);
 static ss_log_fn log_fn;
 static void *log_param;
 
-static obs_scene_t *scene;
-static obs_source_t *screen;
 
 /* Results of ss_recording_start. */
 #define SS_RECORDING_NO_ENCODER 1
@@ -195,7 +189,6 @@ const char *ss_engine_version(void)
 /* What the lists of ss_list are about. */
 #define SS_LIST_DESKTOP 0
 #define SS_LIST_MICROPHONE 1
-#define SS_LIST_MONITORS 2
 
 typedef void (*ss_item_fn)(void *param, const char *name, const char *id);
 
@@ -207,7 +200,8 @@ static void list_options(obs_source_t *source, const char *setting, ss_item_fn f
 		return;
 	obs_properties_t *properties = obs_source_properties(source);
 	obs_property_t *list = properties ? obs_properties_get(properties, setting) : NULL;
-	if (list) {
+	if (list && obs_property_get_type(list) == OBS_PROPERTY_LIST &&
+	    obs_property_list_format(list) == OBS_COMBO_FORMAT_STRING) {
 		size_t count = obs_property_list_item_count(list);
 		for (size_t i = 0; i < count; i++) {
 			const char *id = obs_property_list_item_string(list, i);
@@ -222,81 +216,169 @@ static void list_options(obs_source_t *source, const char *setting, ss_item_fn f
 
 static obs_source_t *audio_source(int which);
 
-/* The sound devices (SS_LIST_DESKTOP, SS_LIST_MICROPHONE) or the monitors
- * (SS_LIST_MONITORS) there are now. */
+/* The sound devices (SS_LIST_DESKTOP, SS_LIST_MICROPHONE) there are now. */
 void ss_list(int kind, ss_item_fn fn, void *param)
 {
-	if (kind == SS_LIST_MONITORS)
-		list_options(screen, "monitor_id", fn, param);
-	else
-		list_options(audio_source(kind), "device_id", fn, param);
+	list_options(audio_source(kind), "device_id", fn, param);
 }
 
-/* ---- The screen ---- */
+/* ---- Scenes and layers ----
+ *
+ * The application keeps the description of the scenes and builds them here.
+ * A scene is handed out as its obs_scene_t and a layer as its obs_sceneitem_t,
+ * with a reference of the application on each one, given back with
+ * ss_layer_release and ss_scene_destroy. Both are private: their names do not
+ * need to be unique. */
 
-struct monitor_choice {
-	const char *wanted;
-	char first[512];
-	bool found;
-};
-
-static void choose_monitor(void *param, const char *name, const char *id)
+/* Whether the engine has the source type `type` (its module loaded). */
+bool ss_type_exists(const char *type)
 {
-	struct monitor_choice *choice = param;
+	const char *id;
 
-	(void)name;
-	if (!choice->first[0])
-		snprintf(choice->first, sizeof(choice->first), "%s", id);
-	if (choice->wanted && strcmp(choice->wanted, id) == 0)
-		choice->found = true;
-}
-
-/* Shows the monitor `monitor_id` (or the first one if it is empty or no longer
- * there). */
-static int set_monitor(const char *monitor_id)
-{
-	struct monitor_choice choice = {0};
-	choice.wanted = monitor_id && monitor_id[0] ? monitor_id : NULL;
-	list_options(screen, "monitor_id", choose_monitor, &choice);
-	if (!choice.first[0])
-		return SS_SCREEN_NO_MONITOR;
-
-	obs_data_t *settings = obs_data_create();
-	obs_data_set_string(settings, "monitor_id", choice.found ? choice.wanted : choice.first);
-	obs_source_update(screen, settings);
-	obs_data_release(settings);
-	return SS_OK;
-}
-
-/* Puts a monitor of the system on the canvas, scaled to fit: `monitor_id`, or
- * the first one. Once it is there, changes the monitor. */
-int ss_show_screen(const char *monitor_id)
-{
-	if (scene)
-		return set_monitor(monitor_id);
-
-	screen = obs_source_create("monitor_capture", "Pantalla", NULL, NULL);
-	if (!screen)
-		return SS_SCREEN_NO_SOURCE;
-
-	if (set_monitor(monitor_id) != SS_OK) {
-		obs_source_release(screen);
-		screen = NULL;
-		return SS_SCREEN_NO_MONITOR;
+	for (size_t i = 0; obs_enum_input_types(i, &id); i++) {
+		if (strcmp(id, type) == 0)
+			return true;
 	}
+	return false;
+}
 
+void *ss_scene_create(const char *name)
+{
+	return obs_scene_create_private(name);
+}
+
+/* Puts the scene on the canvas: it is what the preview, the recordings and
+ * the stream show. */
+void ss_scene_show(void *scene)
+{
+	obs_set_output_source(0, scene ? obs_scene_get_source(scene) : NULL);
+}
+
+/* Gives the scene back, with what is left in it (its layers must have been
+ * released). */
+void ss_scene_destroy(void *scene)
+{
+	obs_source_t *source = obs_scene_get_source(scene);
+	obs_source_t *shown = obs_get_output_source(0);
+	if (shown == source)
+		obs_set_output_source(0, NULL);
+	obs_source_release(shown);
+	obs_source_remove(source);
+	obs_scene_release(scene);
+}
+
+/* Adds a layer on top of the scene: a new source of type `type` with the
+ * settings `settings_json` (a JSON object; NULL or empty, the defaults).
+ * Returns the layer, or NULL if the source could not be created. */
+void *ss_layer_add(void *scene, const char *type, const char *name, const char *settings_json)
+{
+	obs_data_t *settings = settings_json && settings_json[0] ? obs_data_create_from_json(settings_json) : NULL;
+	obs_source_t *source = obs_source_create_private(type, name, settings);
+	obs_data_release(settings);
+	if (!source)
+		return NULL;
+
+	obs_sceneitem_t *item = obs_scene_add(scene, source);
+	/* The scene keeps the source alive. */
+	obs_source_release(source);
+	if (!item)
+		return NULL;
+	obs_sceneitem_addref(item);
+	return item;
+}
+
+/* Takes the layer out of its scene and gives it back. */
+void ss_layer_remove(void *item)
+{
+	obs_sceneitem_remove(item);
+	obs_sceneitem_release(item);
+}
+
+/* Gives the layer back without touching its scene (when the whole scene goes). */
+void ss_layer_release(void *item)
+{
+	obs_sceneitem_release(item);
+}
+
+void ss_layer_set_visible(void *item, bool visible)
+{
+	obs_sceneitem_set_visible(item, visible);
+}
+
+/* The place of the layer in the pile: 0 is the bottom one. */
+void ss_layer_set_order(void *item, int position)
+{
+	obs_sceneitem_set_order_position(item, position);
+}
+
+/* Puts the picture inside a box centred at (`x`, `y`) of `size` times the
+ * canvas, keeping its shape. `x`, `y` and `size` are fractions of the canvas. */
+void ss_layer_place(void *item, float x, float y, float size)
+{
 	struct obs_video_info video;
-	struct vec2 bounds;
-	obs_get_video_info(&video);
-	vec2_set(&bounds, (float)video.base_width, (float)video.base_height);
+	if (!obs_get_video_info(&video))
+		return;
 
-	scene = obs_scene_create("Escena");
-	obs_sceneitem_t *item = obs_scene_add(scene, screen);
+	struct vec2 bounds, position;
+	vec2_set(&bounds, (float)video.base_width * size, (float)video.base_height * size);
+	vec2_set(&position, (float)video.base_width * x, (float)video.base_height * y);
+
+	obs_sceneitem_defer_update_begin(item);
+	obs_sceneitem_set_alignment(item, OBS_ALIGN_CENTER);
 	obs_sceneitem_set_bounds_type(item, OBS_BOUNDS_SCALE_INNER);
+	obs_sceneitem_set_bounds_alignment(item, OBS_ALIGN_CENTER);
 	obs_sceneitem_set_bounds(item, &bounds);
+	obs_sceneitem_set_pos(item, &position);
+	obs_sceneitem_defer_update_end(item);
+}
 
-	obs_set_output_source(0, obs_scene_get_source(scene));
-	return SS_OK;
+static void update_layer(void *item, obs_data_t *settings)
+{
+	obs_source_update(obs_sceneitem_get_source(item), settings);
+}
+
+void ss_layer_set_string(void *item, const char *key, const char *value)
+{
+	obs_data_t *settings = obs_data_create();
+	obs_data_set_string(settings, key, value);
+	update_layer(item, settings);
+	obs_data_release(settings);
+}
+
+void ss_layer_set_bool(void *item, const char *key, bool value)
+{
+	obs_data_t *settings = obs_data_create();
+	obs_data_set_bool(settings, key, value);
+	update_layer(item, settings);
+	obs_data_release(settings);
+}
+
+/* The settings of the source of the layer, as JSON. Give it back with ss_free. */
+char *ss_layer_settings(void *item)
+{
+	obs_data_t *settings = obs_source_get_settings(obs_sceneitem_get_source(item));
+	char *json = bstrdup(obs_data_get_json(settings));
+	obs_data_release(settings);
+	return json;
+}
+
+void ss_free(void *memory)
+{
+	bfree(memory);
+}
+
+/* The options the source of the layer offers for its setting `setting`. */
+void ss_layer_options(void *item, const char *setting, ss_item_fn fn, void *param)
+{
+	list_options(obs_sceneitem_get_source(item), setting, fn, param);
+}
+
+/* The size of the picture of the layer (0 while it has none). */
+void ss_layer_size(void *item, uint32_t *width, uint32_t *height)
+{
+	obs_source_t *source = obs_sceneitem_get_source(item);
+	*width = obs_source_get_width(source);
+	*height = obs_source_get_height(source);
 }
 
 /* ---- Sound ---- */
@@ -821,18 +903,8 @@ void ss_engine_stop(void)
 	release_stream();
 	release_recording();
 	stop_audio();
+	/* The scenes were given back by the application already. */
 	obs_set_output_source(0, NULL);
-	if (screen) {
-		obs_source_release(screen);
-		screen = NULL;
-	}
-	if (scene) {
-		/* The canvas keeps its own reference to each of its scenes until
-		 * the scene is removed from it. */
-		obs_source_remove(obs_scene_get_source(scene));
-		obs_scene_release(scene);
-		scene = NULL;
-	}
 	/* The sources are destroyed by the video and audio threads: they are given
 	 * the time to finish before the engine is shut down. */
 	while (obs_wait_for_destroy_queue()) {

@@ -5,6 +5,7 @@
 pub mod i18n;
 pub mod log;
 pub mod paths;
+pub mod scenes;
 pub mod secret;
 pub mod settings;
 pub mod twitch;

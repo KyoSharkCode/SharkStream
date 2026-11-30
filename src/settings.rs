@@ -16,7 +16,8 @@ pub struct Settings {
     pub desktop_device: String,
     /// The microphone; empty: the one of Windows.
     pub microphone_device: String,
-    /// The monitor shown; empty: the first one.
+    /// The monitor of the first versions, before scenes: only used to build
+    /// the first scene.
     pub monitor: String,
     /// The bitrate of the stream, in kbps.
     pub stream_bitrate: u32,

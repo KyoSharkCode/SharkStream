@@ -1,5 +1,5 @@
-//! The settings: the monitor shown, the sound devices, the quality of the
-//! stream and the Twitch account. They take the place of the preview while
+//! The settings: the sound devices, the quality of the stream and the Twitch
+//! account. They take the place of the preview while
 //! open (the preview is a window of its own and would cover them); the sound
 //! meters stay visible underneath, to see which device is the right one.
 
@@ -23,30 +23,23 @@ const LABEL: f32 = 150.0;
 /// The options offered, read from the engine when the page opens.
 #[derive(Default)]
 pub struct Lists {
-    monitors: Vec<Choice>,
     desktop: Vec<Choice>,
     microphone: Vec<Choice>,
 }
 
 /// What changed on the page, applied after drawing it.
 enum Change {
-    Monitor(String),
     Device(Sound, String),
     Bitrate(u32),
 }
 
 impl SharkStreamApp {
-    /// Reads again the devices and monitors there are now.
+    /// Reads again the devices there are now.
     pub(super) fn refresh_lists(&mut self) {
         let Ok(engine) = &self.engine else { return };
-        self.lists = Lists {
-            monitors: engine.monitors(),
-            desktop: engine.devices(Sound::Desktop),
-            microphone: engine.devices(Sound::Microphone),
-        };
+        self.lists = Lists { desktop: engine.devices(Sound::Desktop), microphone: engine.devices(Sound::Microphone) };
         log::info(&format!(
-            "Opciones: {} monitores, {} salidas de sonido, {} micrófonos",
-            self.lists.monitors.len(),
+            "Opciones: {} salidas de sonido, {} micrófonos",
             self.lists.desktop.len(),
             self.lists.microphone.len()
         ));
@@ -60,7 +53,6 @@ impl SharkStreamApp {
                 ui.with_layout(Layout::top_down(Align::Min), |ui| {
                     ui.add_space(8.0);
                     ui.label(RichText::new(tr("Ajustes", "Settings")).font(theme::bold(theme::TAM_TITULO)));
-                    self.screen_section(ui, &mut changes);
                     self.sound_section(ui, &mut changes);
                     self.stream_section(ui, &mut changes);
                     self.account_section(ui);
@@ -76,11 +68,6 @@ impl SharkStreamApp {
     fn apply(&mut self, change: Change) {
         let Ok(engine) = &self.engine else { return };
         match change {
-            Change::Monitor(id) => {
-                log::info("Monitor cambiado");
-                self.screen = engine.show_screen(&id);
-                self.settings.monitor = id;
-            }
             Change::Device(sound, id) => {
                 log::info(&format!("Dispositivo de {sound:?} cambiado"));
                 engine.set_device(sound, &id);
@@ -92,21 +79,6 @@ impl SharkStreamApp {
             Change::Bitrate(kbps) => self.settings.stream_bitrate = kbps,
         }
         self.settings.save();
-    }
-
-    fn screen_section(&self, ui: &mut Ui, changes: &mut Vec<Change>) {
-        heading(ui, tr("Pantalla", "Screen"));
-        row(ui, tr("Monitor", "Monitor"), |ui| {
-            if let Some(id) = choice_box(
-                ui,
-                "monitor",
-                &self.settings.monitor,
-                tr("El primero", "The first one"),
-                &self.lists.monitors,
-            ) {
-                changes.push(Change::Monitor(id));
-            }
-        });
     }
 
     fn sound_section(&mut self, ui: &mut Ui, changes: &mut Vec<Change>) {

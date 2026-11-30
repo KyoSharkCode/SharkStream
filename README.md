@@ -41,8 +41,8 @@ respaldado por el OBS Project.**
 | --- | --- | --- |
 | 0. Cimientos | Motor fijado y compilado en GitHub, licencia y créditos | Hecha |
 | 1. Primer latido | La aplicación arranca el motor y muestra la pantalla en la vista previa | Hecha |
-| 2. Grabar y transmitir | Codificador de GPU, audio, grabación y directo en Twitch, con la cuenta conectada | En pruebas |
-| 3. Escenas y fuentes | Ventana, juego, cámara, imagen y navegador, con capas | Pendiente |
+| 2. Grabar y transmitir | Codificador de GPU, audio, grabación y directo en Twitch, con la cuenta conectada | Hecha (versión 0.1.0) |
+| 3. Escenas y fuentes | Ventana, juego, cámara, imagen y navegador, con capas | En curso: escenas y capas, en pruebas; mover con el ratón y navegador, pendientes |
 | 4. Spout2 | Fuente propia para el avatar | Pendiente |
 | 5. Lienzo vertical | Una escena, dos disposiciones | Pendiente |
 | 6. Estreno | Instalador y entrada en el catálogo de SharkTools | Pendiente |
@@ -57,8 +57,9 @@ En un PC con Windows: primero el motor (ver [`motor/README.md`](motor/README.md)
 `cargo build --release`. El ejecutable tiene que quedar en `bin\64bit`, junto a `obs.dll`,
 dentro de la estructura del motor (`bin`, `core` y `data`).
 
-Las grabaciones se guardan en MP4 en la carpeta `Vídeos\SharkStream`. Los ajustes (monitor,
-dispositivos de sonido, calidad del directo) quedan en `%APPDATA%\SharkStream\ajustes.json`,
+Las grabaciones se guardan en MP4 en la carpeta `Vídeos\SharkStream`. Las escenas quedan en
+`%APPDATA%\SharkStream\escenas.json`; los ajustes (dispositivos de sonido, calidad del
+directo), en `ajustes.json`,
 y la sesión de Twitch en `twitch.dat`, en la misma carpeta y protegida con la cuenta de
 Windows. Si algo falla al usarla, el detalle queda en `%APPDATA%\SharkStream\registro.txt`.
 

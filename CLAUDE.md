@@ -63,16 +63,29 @@ El plan por etapas y su estado están en `README.md`.
   (el más cercano, que elige Twitch). CBR a la calidad elegida (6000 kbps por omisión),
   fotograma clave cada 2 s, AAC a 160 kbps y reconexión automática (25 intentos cada
   2 s). Codificadores propios, aparte de los de la grabación.
-- Monitor y dispositivos de sonido: se eligen en Ajustes. Las listas salen de las
-  propiedades de las propias fuentes (`ss_list`). Vacío significa «el de Windows» o
-  «el primer monitor».
-- `SharkStream.exe --probar-motor` arranca el motor sin ventana, graba tres segundos y
-  falla si el archivo no queda escrito o si el registro tiene algún error; lo ejecuta el
+- Dispositivos de sonido: se eligen en Ajustes. Las listas salen de las propiedades de
+  las propias fuentes (`ss_list`). Vacío significa «el de Windows».
+- Escenas y capas: la descripción guardada es `src/scenes.rs` (`escenas.json`); el
+  escenario (`src/stage.rs`) las construye en el motor y aplica cada cambio a las dos
+  cosas a la vez. En el motor son escenas y fuentes privadas (`obs_scene_create_private`,
+  `obs_source_create_private`): sus nombres no tienen que ser únicos. Rust guarda una
+  referencia a cada capa (`obs_sceneitem_addref`) y la devuelve antes de cerrar el motor.
+  En la lista, la primera capa es la de delante; el motor cuenta desde la de atrás.
+- Tipos de capa: pantalla (`monitor_capture`), ventana (`window_capture`), juego
+  (`game_capture`), cámara (`dshow_input`) e imagen (`image_source`). Las opciones de
+  cada una salen de las propiedades de su fuente (`ss_layer_options`).
+- Colocación: cada capa va en una caja centrada en (x, y) de `size` veces el lienzo, con
+  la imagen encajada sin deformarse (`OBS_BOUNDS_SCALE_INNER`). Mover con el ratón en la
+  vista previa (etapa 3.2) cambiará esos mismos valores.
+- `SharkStream.exe --probar-motor` arranca el motor sin ventana, monta una escena con una
+  capa de cada tipo (sin guardar nada), graba tres segundos y falla si el archivo no
+  queda escrito o si el registro tiene algún error; lo ejecuta el
   flujo de GitHub (allí no hay GPU: graba con x264). Aquí (Linux) solo se puede comprobar
   con `cargo test` y `cargo check --target x86_64-pc-windows-gnu`.
 - Pendiente para el instalador: el motor necesita el Visual C++ Redistributable.
 - La ventana está en `src/app/`: `mod.rs` (vista previa, medidores y grabación),
-  `live.rs` (directo y cuenta) y `settings_page.rs` (Ajustes). Los ajustes ocupan el
+  `live.rs` (directo y cuenta), `scenes_panel.rs` (escenas y capas, a la derecha) y
+  `settings_page.rs` (Ajustes). Los ajustes ocupan el
   sitio de la vista previa, que se oculta: es una ventana aparte y los taparía.
 
 ## Twitch
@@ -90,6 +103,11 @@ El plan por etapas y su estado están en `README.md`.
   `Twitch::events()` en cada fotograma.
 - En este entorno no se puede leer `dev.twitch.tv`: lo de la API se comprobó por búsqueda
   y se programó a la defensiva. Si Twitch responde algo inesperado, sale en el registro.
+
+## Versiones
+
+- 0.1.0: etapas 0, 1 y 2, en el commit `24c2339`. Mientras se trabaja en la siguiente, la
+  versión es `0.2.0-dev`.
 
 ## Convenciones (las de SharkTools)
 

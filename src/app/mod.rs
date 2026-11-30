@@ -2,9 +2,11 @@
 //!
 //! - `mod.rs`: the window, the preview, the sound meters and the recording.
 //! - `live.rs`: the stream and the Twitch account.
+//! - `scenes_panel.rs`: the scenes and their layers, to the right.
 //! - `settings_page.rs`: the settings, shown in the place of the preview.
 
 mod live;
+mod scenes_panel;
 mod settings_page;
 
 use std::path::{Path, PathBuf};
@@ -13,17 +15,20 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, vec2, Align, Color32, Layout, Rect, RichText, Stroke, StrokeKind, Ui};
 
 use sharkstream::i18n::{tr, trf};
+use sharkstream::scenes::Collection;
 use sharkstream::settings::Settings;
 use sharkstream::twitch::Twitch;
 use sharkstream::{log, paths};
 
-use crate::engine::{Encoder, Engine, EngineError, ScreenError, Sound, FPS, HEIGHT, WIDTH};
+use crate::engine::{Encoder, Engine, EngineError, Sound, FPS, HEIGHT, WIDTH};
 #[cfg(windows)]
 use crate::preview::{Area, Preview};
+use crate::stage::Stage;
 use crate::theme;
 use crate::widgets::{self, ButtonKind};
 
 use live::{Account, Live};
+use scenes_panel::PanelState;
 use settings_page::Lists;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -72,11 +77,13 @@ pub struct SharkStreamApp {
     #[cfg(windows)]
     preview_failed: bool,
     engine: Result<Engine, EngineError>,
-    screen: Result<(), ScreenError>,
+    /// The scenes, built in the engine (none if the engine did not start).
+    stage: Option<Stage>,
+    panel: PanelState,
     encoder: Option<Encoder>,
     settings: Settings,
     page: Page,
-    /// The devices and monitors offered in the settings.
+    /// The devices offered in the settings.
     lists: Lists,
     twitch: Twitch,
     account: Account,
@@ -99,13 +106,11 @@ impl SharkStreamApp {
 
         let settings = Settings::load();
         let engine = Engine::start();
-        let screen = match &engine {
-            Ok(engine) => engine.show_screen(&settings.monitor),
-            Err(_) => Ok(()),
-        };
-        if let Err(error) = screen {
-            log::error(&format!("No se pudo mostrar la pantalla: {error:?}"));
-        }
+        let stage = engine.as_ref().ok().map(|engine| {
+            // The first time, one scene with the screen (the monitor chosen before scenes existed).
+            let collection = Collection::load().unwrap_or_else(|| Collection::first(&settings.monitor));
+            Stage::build(engine, collection)
+        });
         let encoder = engine.as_ref().ok().and_then(|engine| {
             engine.start_sound(&settings.desktop_device, &settings.microphone_device);
             let encoder = engine.encoder();
@@ -121,7 +126,8 @@ impl SharkStreamApp {
             #[cfg(windows)]
             preview_failed: false,
             engine,
-            screen,
+            stage,
+            panel: PanelState::default(),
             encoder,
             settings,
             page: Page::Preview,
@@ -250,12 +256,9 @@ impl SharkStreamApp {
 
     /// The state of the engine in one line, and its colour.
     fn status(&self) -> (String, Color32) {
-        match (&self.engine, self.screen) {
-            (Err(_), _) => (tr("Motor detenido", "Engine stopped").to_string(), theme::ERROR),
-            (Ok(_), Err(_)) => {
-                (tr("Motor en marcha · sin pantalla", "Engine running · no screen").to_string(), theme::AVISO)
-            }
-            (Ok(_), Ok(())) => {
+        match &self.engine {
+            Err(_) => (tr("Motor detenido", "Engine stopped").to_string(), theme::ERROR),
+            Ok(_) => {
                 let mut text = trf(
                     "Motor en marcha · {} × {} · {} fps",
                     "Engine running · {} × {} · {} fps",
@@ -400,11 +403,7 @@ impl SharkStreamApp {
         let canvas = Self::canvas_rect(space.shrink(1.0));
         ui.painter().rect(canvas.expand(1.0), 0.0, theme::PANEL, Stroke::new(1.0, theme::BORDE), StrokeKind::Outside);
 
-        let problem = match (&self.engine, self.screen) {
-            (Err(error), _) => Some(error.message()),
-            (Ok(_), Err(error)) => Some(error.message().to_string()),
-            (Ok(_), Ok(())) => None,
-        };
+        let problem = self.engine.as_ref().err().map(EngineError::message);
         #[cfg(windows)]
         let problem = problem.or_else(|| {
             self.preview_failed
@@ -564,6 +563,15 @@ fn open_log() {
     }
 }
 
+impl Drop for SharkStreamApp {
+    fn drop(&mut self) {
+        // The scenes go back to the engine before it shuts down.
+        if let (Some(stage), Ok(engine)) = (&mut self.stage, &self.engine) {
+            stage.release(engine);
+        }
+    }
+}
+
 impl eframe::App for SharkStreamApp {
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
@@ -589,6 +597,14 @@ impl eframe::App for SharkStreamApp {
                 .frame(egui::Frame::NONE.inner_margin(egui::Margin { left: 16, right: 16, top: 10, bottom: 2 }))
                 .show_separator_line(false)
                 .show(ui, |ui| self.controls(ui));
+        }
+        if self.engine.is_ok() && self.page == Page::Preview {
+            egui::Panel::right("escenas")
+                .exact_size(scenes_panel::WIDTH)
+                .resizable(false)
+                .frame(egui::Frame::NONE.inner_margin(egui::Margin { left: 4, right: 16, top: 0, bottom: 0 }))
+                .show_separator_line(false)
+                .show(ui, |ui| self.scenes_panel(ui));
         }
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.inner_margin(egui::Margin { left: 16, right: 16, top: 0, bottom: 0 }))

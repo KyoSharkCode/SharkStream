@@ -68,24 +68,14 @@ impl EngineError {
     }
 }
 
-/// Why the screen could not be shown.
+/// A scene built in the engine. Given back with [`Engine::destroy_scene`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(windows), allow(dead_code))]
-pub enum ScreenError {
-    NoSource,
-    NoMonitor,
-}
+pub struct SceneHandle(*mut std::ffi::c_void);
 
-impl ScreenError {
-    pub fn message(self) -> &'static str {
-        match self {
-            ScreenError::NoSource => {
-                tr("No se pudo crear la captura de pantalla.", "The screen capture could not be created.")
-            }
-            ScreenError::NoMonitor => tr("No se encontró ningún monitor.", "No monitor was found."),
-        }
-    }
-}
+/// A layer of a scene built in the engine. Given back with
+/// [`Engine::remove_layer`] or [`Engine::release_layer`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LayerHandle(*mut std::ffi::c_void);
 
 /// The two sounds every recording and stream carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -289,8 +279,6 @@ mod bridge {
     pub const AUDIO_FAILED: c_int = 2;
     pub const VIDEO_FAILED: c_int = 3;
 
-    pub const SCREEN_NO_SOURCE: c_int = 1;
-
     pub const RECORDING_NO_ENCODER: c_int = 1;
     pub const RECORDING_NO_OUTPUT: c_int = 2;
 
@@ -300,8 +288,6 @@ mod bridge {
     pub const STREAM_CONNECTING: c_int = 1;
     pub const STREAM_LIVE: c_int = 2;
     pub const STREAM_RECONNECTING: c_int = 3;
-
-    pub const LIST_MONITORS: c_int = 2;
 
     pub type ItemFn = unsafe extern "C" fn(param: *mut c_void, name: *const c_char, id: *const c_char);
 
@@ -317,7 +303,26 @@ mod bridge {
             detail: *mut c_int,
         ) -> c_int;
         pub fn ss_engine_version() -> *const c_char;
-        pub fn ss_show_screen(monitor_id: *const c_char) -> c_int;
+        pub fn ss_type_exists(kind: *const c_char) -> bool;
+        pub fn ss_scene_create(name: *const c_char) -> *mut c_void;
+        pub fn ss_scene_show(scene: *mut c_void);
+        pub fn ss_scene_destroy(scene: *mut c_void);
+        pub fn ss_layer_add(
+            scene: *mut c_void,
+            kind: *const c_char,
+            name: *const c_char,
+            settings_json: *const c_char,
+        ) -> *mut c_void;
+        pub fn ss_layer_remove(layer: *mut c_void);
+        pub fn ss_layer_release(layer: *mut c_void);
+        pub fn ss_layer_set_visible(layer: *mut c_void, visible: bool);
+        pub fn ss_layer_set_order(layer: *mut c_void, position: c_int);
+        pub fn ss_layer_place(layer: *mut c_void, x: f32, y: f32, size: f32);
+        pub fn ss_layer_set_string(layer: *mut c_void, key: *const c_char, value: *const c_char);
+        pub fn ss_layer_set_bool(layer: *mut c_void, key: *const c_char, value: bool);
+        pub fn ss_layer_settings(layer: *mut c_void) -> *mut c_char;
+        pub fn ss_free(memory: *mut c_void);
+        pub fn ss_layer_options(layer: *mut c_void, setting: *const c_char, item: ItemFn, param: *mut c_void);
         pub fn ss_list(kind: c_int, item: ItemFn, param: *mut c_void);
         pub fn ss_audio_set_device(which: c_int, device_id: *const c_char);
         pub fn ss_stream_start(key: *const c_char, bitrate: c_int) -> c_int;
@@ -420,17 +425,120 @@ impl Engine {
         log::info(&format!("Motor en marcha: libobs {version}, {WIDTH}x{HEIGHT} a {FPS} fps"));
         Ok(Engine { version })
     }
+}
 
-    /// Puts the monitor `monitor` on the canvas (the first one if it is empty
-    /// or no longer there), or changes to it.
-    pub fn show_screen(&self, monitor: &str) -> Result<(), ScreenError> {
-        let monitor = text(monitor);
-        // SAFETY: the engine is running (`self` exists); the text lives during the call.
-        match unsafe { bridge::ss_show_screen(monitor.as_ptr()) } {
-            bridge::OK => Ok(()),
-            bridge::SCREEN_NO_SOURCE => Err(ScreenError::NoSource),
-            _ => Err(ScreenError::NoMonitor),
+// The scenes and their layers. The handles come from the engine running in
+// `self` and are only used while it runs.
+#[cfg(windows)]
+impl Engine {
+    /// Whether the engine can make sources of type `kind`.
+    pub fn has_type(&self, kind: &str) -> bool {
+        let kind = text(kind);
+        // SAFETY: the engine is running; the text lives during the call.
+        unsafe { bridge::ss_type_exists(kind.as_ptr()) }
+    }
+
+    pub fn create_scene(&self, name: &str) -> Option<SceneHandle> {
+        let name = text(name);
+        // SAFETY: the engine is running; the text lives during the call.
+        let scene = unsafe { bridge::ss_scene_create(name.as_ptr()) };
+        (!scene.is_null()).then_some(SceneHandle(scene))
+    }
+
+    /// Puts `scene` on the canvas (nothing, with `None`).
+    pub fn show_scene(&self, scene: Option<SceneHandle>) {
+        // SAFETY: a scene of this engine, or null.
+        unsafe { bridge::ss_scene_show(scene.map_or(std::ptr::null_mut(), |scene| scene.0)) };
+    }
+
+    /// Gives the scene back; its layers must have been released.
+    pub fn destroy_scene(&self, scene: SceneHandle) {
+        // SAFETY: a scene of this engine, not used again.
+        unsafe { bridge::ss_scene_destroy(scene.0) };
+    }
+
+    /// Adds a layer on top of `scene`, with a new source of type `kind`.
+    pub fn add_layer(
+        &self,
+        scene: SceneHandle,
+        kind: &str,
+        name: &str,
+        settings: &serde_json::Value,
+    ) -> Option<LayerHandle> {
+        let (kind, name, settings) = (text(kind), text(name), text(&settings.to_string()));
+        // SAFETY: a scene of this engine; the texts live during the call.
+        let layer = unsafe { bridge::ss_layer_add(scene.0, kind.as_ptr(), name.as_ptr(), settings.as_ptr()) };
+        (!layer.is_null()).then_some(LayerHandle(layer))
+    }
+
+    /// Takes the layer out of its scene.
+    pub fn remove_layer(&self, layer: LayerHandle) {
+        // SAFETY: a layer of this engine, not used again.
+        unsafe { bridge::ss_layer_remove(layer.0) };
+    }
+
+    /// Gives the layer back, leaving it in its scene (which is going too).
+    pub fn release_layer(&self, layer: LayerHandle) {
+        // SAFETY: a layer of this engine, not used again.
+        unsafe { bridge::ss_layer_release(layer.0) };
+    }
+
+    pub fn set_layer_visible(&self, layer: LayerHandle, visible: bool) {
+        // SAFETY: a layer of this engine.
+        unsafe { bridge::ss_layer_set_visible(layer.0, visible) };
+    }
+
+    /// The place of the layer in the pile: 0 is the bottom one.
+    pub fn set_layer_order(&self, layer: LayerHandle, position: usize) {
+        // SAFETY: a layer of this engine.
+        unsafe { bridge::ss_layer_set_order(layer.0, position as i32) };
+    }
+
+    pub fn place_layer(&self, layer: LayerHandle, placement: sharkstream::scenes::Placement) {
+        let placement = placement.clamped();
+        // SAFETY: a layer of this engine.
+        unsafe { bridge::ss_layer_place(layer.0, placement.x, placement.y, placement.size) };
+    }
+
+    pub fn set_layer_text(&self, layer: LayerHandle, key: &str, value: &str) {
+        let (key, value) = (text(key), text(value));
+        // SAFETY: a layer of this engine; the texts live during the call.
+        unsafe { bridge::ss_layer_set_string(layer.0, key.as_ptr(), value.as_ptr()) };
+    }
+
+    pub fn set_layer_flag(&self, layer: LayerHandle, key: &str, value: bool) {
+        let key = text(key);
+        // SAFETY: a layer of this engine; the text lives during the call.
+        unsafe { bridge::ss_layer_set_bool(layer.0, key.as_ptr(), value) };
+    }
+
+    /// The settings of the source of the layer, as the engine keeps them.
+    pub fn layer_settings(&self, layer: LayerHandle) -> serde_json::Value {
+        // SAFETY: a layer of this engine; the text is copied and given back.
+        let json = unsafe { bridge::ss_layer_settings(layer.0) };
+        if json.is_null() {
+            return serde_json::Value::Null;
         }
+        let value = engine_text(json).and_then(|json| serde_json::from_str(&json).ok());
+        // SAFETY: allocated by the engine for this call.
+        unsafe { bridge::ss_free(json.cast()) };
+        value.unwrap_or(serde_json::Value::Null)
+    }
+
+    /// The options the source of the layer offers for its setting `setting`.
+    pub fn layer_options(&self, layer: LayerHandle, setting: &str) -> Vec<Choice> {
+        let setting = text(setting);
+        let mut choices: Vec<Choice> = Vec::new();
+        // SAFETY: a layer of this engine; `add_choice` only touches `choices`.
+        unsafe {
+            bridge::ss_layer_options(
+                layer.0,
+                setting.as_ptr(),
+                add_choice,
+                &mut choices as *mut Vec<Choice> as *mut std::ffi::c_void,
+            )
+        };
+        choices
     }
 }
 
@@ -462,11 +570,6 @@ impl Engine {
         // The engine offers it as "default": the window has its own entry for it.
         devices.retain(|device| device.id != "default");
         devices
-    }
-
-    /// The monitors there are.
-    pub fn monitors(&self) -> Vec<Choice> {
-        list(bridge::LIST_MONITORS)
     }
 
     /// Goes live on Twitch with `key`, at `bitrate` kbps. Connecting takes a
@@ -641,19 +744,26 @@ fn engine_text(text: *const std::ffi::c_char) -> Option<String> {
         .filter(|text| !text.is_empty())
 }
 
+/// Adds an option the engine lists to the vector `param` points to.
+#[cfg(windows)]
+unsafe extern "C" fn add_choice(
+    param: *mut std::ffi::c_void,
+    name: *const std::ffi::c_char,
+    id: *const std::ffi::c_char,
+) {
+    // SAFETY: `param` is a vector that lives during the listing.
+    let choices = unsafe { &mut *(param as *mut Vec<Choice>) };
+    if let (Some(name), Some(id)) = (engine_text(name), engine_text(id)) {
+        choices.push(Choice { name, id });
+    }
+}
+
 /// The options of one of the lists of the engine.
 #[cfg(windows)]
 fn list(kind: std::ffi::c_int) -> Vec<Choice> {
-    unsafe extern "C" fn add(param: *mut std::ffi::c_void, name: *const std::ffi::c_char, id: *const std::ffi::c_char) {
-        // SAFETY: `param` is the vector below, alive during `ss_list`.
-        let choices = unsafe { &mut *(param as *mut Vec<Choice>) };
-        if let (Some(name), Some(id)) = (engine_text(name), engine_text(id)) {
-            choices.push(Choice { name, id });
-        }
-    }
     let mut choices: Vec<Choice> = Vec::new();
-    // SAFETY: the engine is running; `add` only touches `choices`.
-    unsafe { bridge::ss_list(kind, add, &mut choices as *mut Vec<Choice> as *mut std::ffi::c_void) };
+    // SAFETY: the engine is running; `add_choice` only touches `choices`.
+    unsafe { bridge::ss_list(kind, add_choice, &mut choices as *mut Vec<Choice> as *mut std::ffi::c_void) };
     choices
 }
 
@@ -673,10 +783,6 @@ impl Engine {
         Err(EngineError::Unsupported)
     }
 
-    pub fn show_screen(&self, _monitor: &str) -> Result<(), ScreenError> {
-        Err(ScreenError::NoSource)
-    }
-
     pub fn start_sound(&self, _desktop: &str, _microphone: &str) {}
 
     pub fn set_device(&self, _sound: Sound, _device: &str) {}
@@ -685,7 +791,47 @@ impl Engine {
         Vec::new()
     }
 
-    pub fn monitors(&self) -> Vec<Choice> {
+    pub fn has_type(&self, _kind: &str) -> bool {
+        false
+    }
+
+    pub fn create_scene(&self, _name: &str) -> Option<SceneHandle> {
+        None
+    }
+
+    pub fn show_scene(&self, _scene: Option<SceneHandle>) {}
+
+    pub fn destroy_scene(&self, _scene: SceneHandle) {}
+
+    pub fn add_layer(
+        &self,
+        _scene: SceneHandle,
+        _kind: &str,
+        _name: &str,
+        _settings: &serde_json::Value,
+    ) -> Option<LayerHandle> {
+        None
+    }
+
+    pub fn remove_layer(&self, _layer: LayerHandle) {}
+
+    pub fn release_layer(&self, _layer: LayerHandle) {}
+
+    pub fn set_layer_visible(&self, _layer: LayerHandle, _visible: bool) {}
+
+    pub fn set_layer_order(&self, _layer: LayerHandle, _position: usize) {}
+
+    pub fn place_layer(&self, _layer: LayerHandle, _placement: sharkstream::scenes::Placement) {}
+
+    pub fn set_layer_text(&self, _layer: LayerHandle, _key: &str, _value: &str) {}
+
+    pub fn set_layer_flag(&self, _layer: LayerHandle, _key: &str, _value: bool) {}
+
+    pub fn layer_settings(&self, _layer: LayerHandle) -> serde_json::Value {
+        serde_json::Value::Null
+    }
+
+    pub fn layer_options(&self, _layer: LayerHandle, _setting: &str) -> Vec<Choice> {
         Vec::new()
     }
 
