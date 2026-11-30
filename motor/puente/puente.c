@@ -190,38 +190,96 @@ const char *ss_engine_version(void)
 	return obs_get_version_string();
 }
 
-/* Puts the first monitor of the system on the canvas, scaled to fit. */
-int ss_show_screen(void)
+/* ---- Choices: devices and monitors ---- */
+
+/* What the lists of ss_list are about. */
+#define SS_LIST_DESKTOP 0
+#define SS_LIST_MICROPHONE 1
+#define SS_LIST_MONITORS 2
+
+typedef void (*ss_item_fn)(void *param, const char *name, const char *id);
+
+/* Calls `fn` with each option the source offers for its setting `setting`
+ * (the enabled ones), in the order of the engine. */
+static void list_options(obs_source_t *source, const char *setting, ss_item_fn fn, void *param)
+{
+	if (!source)
+		return;
+	obs_properties_t *properties = obs_source_properties(source);
+	obs_property_t *list = properties ? obs_properties_get(properties, setting) : NULL;
+	if (list) {
+		size_t count = obs_property_list_item_count(list);
+		for (size_t i = 0; i < count; i++) {
+			const char *id = obs_property_list_item_string(list, i);
+			const char *name = obs_property_list_item_name(list, i);
+			if (id && !obs_property_list_item_disabled(list, i))
+				fn(param, name ? name : id, id);
+		}
+	}
+	if (properties)
+		obs_properties_destroy(properties);
+}
+
+static obs_source_t *audio_source(int which);
+
+/* The sound devices (SS_LIST_DESKTOP, SS_LIST_MICROPHONE) or the monitors
+ * (SS_LIST_MONITORS) there are now. */
+void ss_list(int kind, ss_item_fn fn, void *param)
+{
+	if (kind == SS_LIST_MONITORS)
+		list_options(screen, "monitor_id", fn, param);
+	else
+		list_options(audio_source(kind), "device_id", fn, param);
+}
+
+/* ---- The screen ---- */
+
+struct monitor_choice {
+	const char *wanted;
+	char first[512];
+	bool found;
+};
+
+static void choose_monitor(void *param, const char *name, const char *id)
+{
+	struct monitor_choice *choice = param;
+
+	(void)name;
+	if (!choice->first[0])
+		snprintf(choice->first, sizeof(choice->first), "%s", id);
+	if (choice->wanted && strcmp(choice->wanted, id) == 0)
+		choice->found = true;
+}
+
+/* Shows the monitor `monitor_id` (or the first one if it is empty or no longer
+ * there). */
+static int set_monitor(const char *monitor_id)
+{
+	struct monitor_choice choice = {0};
+	choice.wanted = monitor_id && monitor_id[0] ? monitor_id : NULL;
+	list_options(screen, "monitor_id", choose_monitor, &choice);
+	if (!choice.first[0])
+		return SS_SCREEN_NO_MONITOR;
+
+	obs_data_t *settings = obs_data_create();
+	obs_data_set_string(settings, "monitor_id", choice.found ? choice.wanted : choice.first);
+	obs_source_update(screen, settings);
+	obs_data_release(settings);
+	return SS_OK;
+}
+
+/* Puts a monitor of the system on the canvas, scaled to fit: `monitor_id`, or
+ * the first one. Once it is there, changes the monitor. */
+int ss_show_screen(const char *monitor_id)
 {
 	if (scene)
-		return SS_OK;
+		return set_monitor(monitor_id);
 
 	screen = obs_source_create("monitor_capture", "Pantalla", NULL, NULL);
 	if (!screen)
 		return SS_SCREEN_NO_SOURCE;
 
-	/* The monitors are the options of the "monitor_id" property of the source. */
-	bool found = false;
-	obs_properties_t *properties = obs_source_properties(screen);
-	obs_property_t *monitors = properties ? obs_properties_get(properties, "monitor_id") : NULL;
-	if (monitors) {
-		size_t count = obs_property_list_item_count(monitors);
-		for (size_t i = 0; i < count && !found; i++) {
-			const char *id = obs_property_list_item_string(monitors, i);
-			if (!id || obs_property_list_item_disabled(monitors, i))
-				continue;
-
-			obs_data_t *settings = obs_data_create();
-			obs_data_set_string(settings, "monitor_id", id);
-			obs_source_update(screen, settings);
-			obs_data_release(settings);
-			found = true;
-		}
-	}
-	if (properties)
-		obs_properties_destroy(properties);
-
-	if (!found) {
+	if (set_monitor(monitor_id) != SS_OK) {
 		obs_source_release(screen);
 		screen = NULL;
 		return SS_SCREEN_NO_MONITOR;
@@ -276,15 +334,21 @@ static void on_levels(void *param, const float magnitude[MAX_AUDIO_CHANNELS], co
 	store_peak(&entry->peak, loudest);
 }
 
-static bool add_audio(int which, const char *type, const char *name, uint32_t channel)
+/* The device `device_id`; "default" (or empty) is the one chosen in Windows,
+ * following it if it changes. */
+static const char *device_or_default(const char *device_id)
+{
+	return device_id && device_id[0] ? device_id : "default";
+}
+
+static bool add_audio(int which, const char *type, const char *name, uint32_t channel, const char *device_id)
 {
 	struct audio *entry = &audio[which];
 
 	store_peak(&entry->peak, -INFINITY);
 
 	obs_data_t *settings = obs_data_create();
-	/* The device chosen in Windows, following it if it changes. */
-	obs_data_set_string(settings, "device_id", "default");
+	obs_data_set_string(settings, "device_id", device_or_default(device_id));
 	entry->source = obs_source_create(type, name, settings, NULL);
 	obs_data_release(settings);
 	if (!entry->source)
@@ -298,19 +362,32 @@ static bool add_audio(int which, const char *type, const char *name, uint32_t ch
 	return true;
 }
 
-/* Starts the sound of the computer and the microphone. Returns a bit for each
- * one that could be created (1 the computer, 2 the microphone). */
-int ss_audio_start(void)
+/* Starts the sound of the computer and the microphone, from the devices given
+ * (empty: the ones of Windows). Returns a bit for each one that could be created
+ * (1 the computer, 2 the microphone). */
+int ss_audio_start(const char *desktop_id, const char *microphone_id)
 {
 	int created = 0;
 
-	if (!audio[SS_AUDIO_DESKTOP].source &&
-	    add_audio(SS_AUDIO_DESKTOP, "wasapi_output_capture", "Sonido del equipo", 1))
+	if (audio[SS_AUDIO_DESKTOP].source ||
+	    add_audio(SS_AUDIO_DESKTOP, "wasapi_output_capture", "Sonido del equipo", 1, desktop_id))
 		created |= 1;
-	if (!audio[SS_AUDIO_MICROPHONE].source &&
-	    add_audio(SS_AUDIO_MICROPHONE, "wasapi_input_capture", "Micrófono", 2))
+	if (audio[SS_AUDIO_MICROPHONE].source ||
+	    add_audio(SS_AUDIO_MICROPHONE, "wasapi_input_capture", "Micrófono", 2, microphone_id))
 		created |= 2;
 	return created;
+}
+
+/* Changes the device of a sound. */
+void ss_audio_set_device(int which, const char *device_id)
+{
+	obs_source_t *source = audio_source(which);
+	if (!source)
+		return;
+	obs_data_t *settings = obs_data_create();
+	obs_data_set_string(settings, "device_id", device_or_default(device_id));
+	obs_source_update(source, settings);
+	obs_data_release(settings);
 }
 
 static obs_source_t *audio_source(int which)
@@ -542,9 +619,206 @@ int ss_recording_result(const char **error)
 	return (int)os_atomic_load_long(&recording_stop_code);
 }
 
+/* ---- Live stream ---- */
+
+/* States of ss_stream_state. */
+#define SS_STREAM_OFF 0
+#define SS_STREAM_CONNECTING 1
+#define SS_STREAM_LIVE 2
+#define SS_STREAM_RECONNECTING 3
+
+/* Results of ss_stream_start. */
+#define SS_STREAM_NO_ENCODER 1
+#define SS_STREAM_NO_OUTPUT 2
+#define SS_STREAM_NOT_STARTED 3
+
+static obs_encoder_t *stream_video;
+static obs_encoder_t *stream_audio;
+static obs_service_t *stream_service;
+static obs_output_t *stream;
+/* Between the start and the connection (or its failure). */
+static volatile bool stream_connecting;
+static volatile long stream_stop_code;
+
+/* Constant bitrate, as the platforms ask, with a keyframe every two seconds. */
+static obs_data_t *stream_video_settings(const char *id, int bitrate)
+{
+	obs_data_t *settings = obs_data_create();
+
+	obs_data_set_string(settings, "rate_control", "CBR");
+	obs_data_set_int(settings, "bitrate", bitrate);
+	obs_data_set_int(settings, "keyint_sec", 2);
+	obs_data_set_string(settings, "profile", "high");
+	if (strcmp(id, "obs_x264") == 0)
+		obs_data_set_string(settings, "preset", "veryfast");
+	else if (strcmp(id, "h264_texture_amf") == 0)
+		obs_data_set_string(settings, "preset", "quality");
+	return settings;
+}
+
+static void on_stream_start(void *param, calldata_t *data)
+{
+	(void)param;
+	(void)data;
+	os_atomic_set_bool(&stream_connecting, false);
+}
+
+static void on_stream_stop(void *param, calldata_t *data)
+{
+	(void)param;
+	os_atomic_set_long(&stream_stop_code, (long)calldata_int(data, "code"));
+	os_atomic_set_bool(&stream_connecting, false);
+}
+
+static bool prepare_stream(int bitrate)
+{
+	const char *id = ss_video_encoder();
+	if (!id)
+		return false;
+
+	obs_data_t *settings = stream_video_settings(id, bitrate);
+	if (stream_video)
+		obs_encoder_update(stream_video, settings);
+	else
+		stream_video = obs_video_encoder_create(id, "Directo (video)", settings, NULL);
+	obs_data_release(settings);
+
+	if (!stream_audio) {
+		settings = obs_data_create();
+		obs_data_set_int(settings, "bitrate", 160);
+		stream_audio = obs_audio_encoder_create("ffmpeg_aac", "Directo (audio)", settings, 0, NULL);
+		obs_data_release(settings);
+	}
+	if (!stream) {
+		stream = obs_output_create("rtmp_output", "Directo", NULL, NULL);
+		if (stream) {
+			signal_handler_t *signals = obs_output_get_signal_handler(stream);
+			signal_handler_connect(signals, "start", on_stream_start, NULL);
+			signal_handler_connect(signals, "stop", on_stream_stop, NULL);
+			/* If the connection drops, it tries again for a while. */
+			obs_output_set_reconnect_settings(stream, 25, 2);
+		}
+	}
+	if (!stream_video || !stream_audio || !stream)
+		return false;
+
+	obs_encoder_set_video(stream_video, obs_get_video());
+	obs_encoder_set_audio(stream_audio, obs_get_audio());
+	obs_output_set_video_encoder(stream, stream_video);
+	obs_output_set_audio_encoder(stream, stream_audio, 0);
+	return true;
+}
+
+/* Goes live on Twitch with the stream key `key`, at `bitrate` kbps. The
+ * connection happens in the background: see ss_stream_state. */
+int ss_stream_start(const char *key, int bitrate)
+{
+	if (!ss_video_encoder())
+		return SS_STREAM_NO_ENCODER;
+	if (stream && (obs_output_active(stream) || os_atomic_load_bool(&stream_connecting)))
+		return SS_OK;
+	if (!prepare_stream(bitrate))
+		return SS_STREAM_NO_OUTPUT;
+
+	/* The nearest Twitch server, chosen by Twitch. */
+	obs_data_t *settings = obs_data_create();
+	obs_data_set_string(settings, "service", "Twitch");
+	obs_data_set_string(settings, "server", "auto");
+	obs_data_set_string(settings, "key", key);
+	if (stream_service)
+		obs_service_update(stream_service, settings);
+	else
+		stream_service = obs_service_create("rtmp_common", "Twitch", settings, NULL);
+	obs_data_release(settings);
+	if (!stream_service)
+		return SS_STREAM_NO_OUTPUT;
+	obs_output_set_service(stream, stream_service);
+
+	os_atomic_set_long(&stream_stop_code, OBS_OUTPUT_SUCCESS);
+	os_atomic_set_bool(&stream_connecting, true);
+	if (!obs_output_start(stream)) {
+		os_atomic_set_bool(&stream_connecting, false);
+		return SS_STREAM_NOT_STARTED;
+	}
+	return SS_OK;
+}
+
+/* Ends the stream (or gives up connecting). */
+void ss_stream_stop(void)
+{
+	if (!stream)
+		return;
+	if (obs_output_active(stream)) {
+		obs_output_stop(stream);
+	} else if (os_atomic_load_bool(&stream_connecting)) {
+		/* Giving up the connection: whether or not the engine signals it. */
+		obs_output_force_stop(stream);
+		os_atomic_set_bool(&stream_connecting, false);
+	}
+}
+
+int ss_stream_state(void)
+{
+	if (!stream)
+		return SS_STREAM_OFF;
+	if (os_atomic_load_bool(&stream_connecting))
+		return SS_STREAM_CONNECTING;
+	if (obs_output_reconnecting(stream))
+		return SS_STREAM_RECONNECTING;
+	return obs_output_active(stream) ? SS_STREAM_LIVE : SS_STREAM_OFF;
+}
+
+/* How the last stream ended (OBS_OUTPUT_SUCCESS or the code of the error) and,
+ * if the engine gave one, the reason, in English. */
+int ss_stream_result(const char **error)
+{
+	if (error)
+		*error = stream ? obs_output_get_last_error(stream) : NULL;
+	return (int)os_atomic_load_long(&stream_stop_code);
+}
+
+/* What has been sent: bytes, and frames dropped of the total. */
+void ss_stream_stats(uint64_t *bytes, int *dropped, int *total)
+{
+	*bytes = stream ? obs_output_get_total_bytes(stream) : 0;
+	*dropped = stream ? obs_output_get_frames_dropped(stream) : 0;
+	*total = stream ? obs_output_get_total_frames(stream) : 0;
+}
+
+static void release_stream(void)
+{
+	if (stream) {
+		if (obs_output_active(stream)) {
+			obs_output_stop(stream);
+			for (int i = 0; i < 500 && obs_output_active(stream); i++)
+				os_sleep_ms(10);
+		}
+		if (obs_output_active(stream) || os_atomic_load_bool(&stream_connecting))
+			obs_output_force_stop(stream);
+		signal_handler_t *signals = obs_output_get_signal_handler(stream);
+		signal_handler_disconnect(signals, "start", on_stream_start, NULL);
+		signal_handler_disconnect(signals, "stop", on_stream_stop, NULL);
+		obs_output_release(stream);
+		stream = NULL;
+	}
+	if (stream_service) {
+		obs_service_release(stream_service);
+		stream_service = NULL;
+	}
+	if (stream_video) {
+		obs_encoder_release(stream_video);
+		stream_video = NULL;
+	}
+	if (stream_audio) {
+		obs_encoder_release(stream_audio);
+		stream_audio = NULL;
+	}
+}
+
 void ss_engine_stop(void)
 {
 	/* What uses the picture and the sound goes first. */
+	release_stream();
 	release_recording();
 	stop_audio();
 	obs_set_output_source(0, NULL);

@@ -1,4 +1,11 @@
 //! The window of SharkStream.
+//!
+//! - `mod.rs`: the window, the preview, the sound meters and the recording.
+//! - `live.rs`: the stream and the Twitch account.
+//! - `settings_page.rs`: the settings, shown in the place of the preview.
+
+mod live;
+mod settings_page;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -6,6 +13,8 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, vec2, Align, Color32, Layout, Rect, RichText, Stroke, StrokeKind, Ui};
 
 use sharkstream::i18n::{tr, trf};
+use sharkstream::settings::Settings;
+use sharkstream::twitch::Twitch;
 use sharkstream::{log, paths};
 
 use crate::engine::{Encoder, Engine, EngineError, ScreenError, Sound, FPS, HEIGHT, WIDTH};
@@ -13,6 +22,9 @@ use crate::engine::{Encoder, Engine, EngineError, ScreenError, Sound, FPS, HEIGH
 use crate::preview::{Area, Preview};
 use crate::theme;
 use crate::widgets::{self, ButtonKind};
+
+use live::{Account, Live};
+use settings_page::Lists;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -38,10 +50,18 @@ enum Recording {
     },
 }
 
-/// What happened to the last recording, shown under the controls.
+/// What happened last (a recording, a stream), shown under the controls.
 enum Notice {
     Saved(PathBuf),
+    Info(String),
     Failed(String),
+}
+
+/// What fills the middle of the window.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Preview,
+    Settings,
 }
 
 pub struct SharkStreamApp {
@@ -54,11 +74,20 @@ pub struct SharkStreamApp {
     engine: Result<Engine, EngineError>,
     screen: Result<(), ScreenError>,
     encoder: Option<Encoder>,
+    settings: Settings,
+    page: Page,
+    /// The devices and monitors offered in the settings.
+    lists: Lists,
+    twitch: Twitch,
+    account: Account,
+    /// Why connecting the account failed, shown in the settings.
+    account_error: Option<String>,
     recording: Recording,
+    live: Live,
     notice: Option<Notice>,
-    /// The window was asked to close during a recording: it closes once the
-    /// file is saved.
-    close_when_saved: bool,
+    /// The window was asked to close during a recording or a stream: it closes
+    /// once both have ended.
+    close_when_done: bool,
     /// The level shown by each meter (0 to 1), which falls slowly.
     levels: [f32; 2],
     last_frame: Instant,
@@ -68,16 +97,17 @@ impl SharkStreamApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         theme::install(&cc.egui_ctx);
 
+        let settings = Settings::load();
         let engine = Engine::start();
         let screen = match &engine {
-            Ok(engine) => engine.show_screen(),
+            Ok(engine) => engine.show_screen(&settings.monitor),
             Err(_) => Ok(()),
         };
         if let Err(error) = screen {
             log::error(&format!("No se pudo mostrar la pantalla: {error:?}"));
         }
         let encoder = engine.as_ref().ok().and_then(|engine| {
-            engine.start_sound();
+            engine.start_sound(&settings.desktop_device, &settings.microphone_device);
             let encoder = engine.encoder();
             match encoder {
                 Some(encoder) => log::info(&format!("Codificador de video: {}", encoder.name())),
@@ -93,12 +123,24 @@ impl SharkStreamApp {
             engine,
             screen,
             encoder,
+            settings,
+            page: Page::Preview,
+            lists: Lists::default(),
+            twitch: Twitch::start(),
+            account: Account::Checking,
+            account_error: None,
             recording: Recording::Off,
+            live: Live::Off,
             notice: None,
-            close_when_saved: false,
+            close_when_done: false,
             levels: [0.0; 2],
             last_frame: Instant::now(),
         }
+    }
+
+    /// Whether recording and streaming can be used.
+    fn ready(&self) -> bool {
+        self.engine.is_ok() && self.encoder.is_some()
     }
 
     // ---- Recording ----
@@ -121,7 +163,7 @@ impl SharkStreamApp {
     }
 
     /// Notices when the engine has finished a recording, asked or not.
-    fn follow_recording(&mut self, ctx: &egui::Context) {
+    fn follow_recording(&mut self) {
         let Ok(engine) = &self.engine else { return };
         if matches!(self.recording, Recording::Off) || engine.recording() {
             return;
@@ -137,20 +179,24 @@ impl SharkStreamApp {
             }
             Err(error) => Notice::Failed(error.message()),
         });
-        if self.close_when_saved {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        }
     }
 
-    /// Closing the window during a recording first saves it.
+    // ---- Closing ----
+
+    /// Closing the window during a recording or a stream first ends them (and
+    /// saves the recording).
     fn guard_close(&mut self, ctx: &egui::Context) {
-        if !ctx.input(|input| input.viewport().close_requested()) || matches!(self.recording, Recording::Off) {
-            return;
+        let busy = !matches!(self.recording, Recording::Off) || !self.live.is_off();
+        if ctx.input(|input| input.viewport().close_requested()) && busy {
+            log::info("Cerrar pedido durante una grabación o un directo: primero terminan");
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.close_when_done = true;
+            self.stop_recording();
+            self.stop_stream();
         }
-        log::info("Cerrar pedido durante la grabación: primero se guarda");
-        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-        self.close_when_saved = true;
-        self.stop_recording();
+        if self.close_when_done && !busy {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
     }
 
     /// Lets the meters rise at once and fall slowly.
@@ -176,17 +222,39 @@ impl SharkStreamApp {
                 ui.label(small(trf("Versión {}", "Version {}", &[VERSION]), theme::TEXTO_SECUNDARIO));
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if self.engine.is_ok() {
+                    let (text, color) = match self.page {
+                        Page::Preview => (tr("Ajustes", "Settings"), theme::TEXTO),
+                        Page::Settings => (tr("Volver a la vista previa", "Back to the preview"), theme::ACENTO),
+                    };
+                    if widgets::text_button(ui, text, color).clicked() {
+                        self.toggle_settings();
+                    }
+                    ui.add_space(16.0);
+                }
                 let (text, color) = self.status();
                 ui.label(RichText::new(text).font(theme::body(theme::TAM_TEXTO)).color(color));
             });
         });
     }
 
+    fn toggle_settings(&mut self) {
+        self.page = match self.page {
+            Page::Preview => {
+                self.refresh_lists();
+                Page::Settings
+            }
+            Page::Settings => Page::Preview,
+        };
+    }
+
     /// The state of the engine in one line, and its colour.
     fn status(&self) -> (String, Color32) {
         match (&self.engine, self.screen) {
             (Err(_), _) => (tr("Motor detenido", "Engine stopped").to_string(), theme::ERROR),
-            (Ok(_), Err(_)) => (tr("Motor en marcha · sin pantalla", "Engine running · no screen").to_string(), theme::AVISO),
+            (Ok(_), Err(_)) => {
+                (tr("Motor en marcha · sin pantalla", "Engine running · no screen").to_string(), theme::AVISO)
+            }
             (Ok(_), Ok(())) => {
                 let mut text = trf(
                     "Motor en marcha · {} × {} · {} fps",
@@ -201,38 +269,44 @@ impl SharkStreamApp {
         }
     }
 
-    /// The sound meters and the recording button, under the preview.
+    /// The sound meters and the buttons to record and go live, under the
+    /// preview.
     fn controls(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             for (index, sound) in Sound::ALL.into_iter().enumerate() {
                 self.sound_strip(ui, sound, self.levels[index]);
                 ui.add_space(20.0);
             }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| self.record_button(ui));
-        });
-        if let Some(notice) = &self.notice {
-            let mut open = None;
-            ui.horizontal(|ui| match notice {
-                Notice::Saved(file) => {
-                    let name = file.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-                    ui.label(small(trf("Grabación guardada: {}", "Recording saved: {}", &[&name]), theme::TEXTO));
-                    if widgets::text_button(ui, tr("Mostrar en la carpeta", "Show in folder"), theme::ACENTO).clicked()
-                    {
-                        open = Some(file.clone());
-                    }
-                }
-                Notice::Failed(message) => {
-                    ui.label(small(message, theme::ERROR));
-                    if widgets::text_button(ui, tr("Abrir el registro", "Open the log"), theme::TEXTO_SECUNDARIO)
-                        .clicked()
-                    {
-                        open_log();
-                    }
-                }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                // From the right: the stream, then the recording.
+                self.live_controls(ui);
+                ui.add_space(20.0);
+                self.record_controls(ui);
             });
-            if let Some(file) = open {
-                show_in_folder(&file);
+        });
+        let Some(notice) = &self.notice else { return };
+        let mut open = None;
+        ui.horizontal(|ui| match notice {
+            Notice::Saved(file) => {
+                let name = file.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+                ui.label(small(trf("Grabación guardada: {}", "Recording saved: {}", &[&name]), theme::TEXTO));
+                if widgets::text_button(ui, tr("Mostrar en la carpeta", "Show in folder"), theme::ACENTO).clicked() {
+                    open = Some(file.clone());
+                }
             }
+            Notice::Info(message) => {
+                ui.label(small(message, theme::TEXTO));
+            }
+            Notice::Failed(message) => {
+                ui.label(small(message, theme::ERROR));
+                if widgets::text_button(ui, tr("Abrir el registro", "Open the log"), theme::TEXTO_SECUNDARIO).clicked()
+                {
+                    open_log();
+                }
+            }
+        });
+        if let Some(file) = open {
+            show_in_folder(&file);
         }
     }
 
@@ -258,8 +332,8 @@ impl SharkStreamApp {
         });
     }
 
-    fn record_button(&mut self, ui: &mut Ui) {
-        let ready = self.engine.is_ok() && self.encoder.is_some();
+    fn record_controls(&mut self, ui: &mut Ui) {
+        let ready = self.ready();
         match &self.recording {
             Recording::Off => {
                 let hint = trf(
@@ -267,8 +341,7 @@ impl SharkStreamApp {
                     "Records MP4 into the folder {}",
                     &[&paths::recordings_dir().display().to_string()],
                 );
-                if widgets::button(ui, tr("Grabar", "Record"), ButtonKind::Primary, ready).on_hover_text(hint).clicked()
-                {
+                if widgets::button(ui, tr("Grabar", "Record"), ButtonKind::Plain, ready).on_hover_text(hint).clicked() {
                     self.start_recording();
                 }
             }
@@ -280,7 +353,7 @@ impl SharkStreamApp {
                 ui.label(RichText::new(format!("● {elapsed}")).font(theme::bold(theme::TAM_TEXTO)).color(theme::ERROR));
             }
             Recording::Saving { .. } => {
-                widgets::button(ui, tr("Guardando…", "Saving…"), ButtonKind::Primary, false);
+                widgets::button(ui, tr("Guardando…", "Saving…"), ButtonKind::Plain, false);
             }
         }
     }
@@ -316,6 +389,13 @@ impl SharkStreamApp {
     }
 
     fn central(&mut self, ui: &mut Ui, frame: &eframe::Frame) {
+        if self.page == Page::Settings {
+            // The preview would cover the settings: it hides meanwhile.
+            self.hide_preview();
+            self.settings_page(ui);
+            return;
+        }
+
         let space = ui.available_rect_before_wrap();
         let canvas = Self::canvas_rect(space.shrink(1.0));
         ui.painter().rect(canvas.expand(1.0), 0.0, theme::PANEL, Stroke::new(1.0, theme::BORDE), StrokeKind::Outside);
@@ -327,20 +407,23 @@ impl SharkStreamApp {
         };
         #[cfg(windows)]
         let problem = problem.or_else(|| {
-            self.preview_failed.then(|| {
-                tr("No se pudo crear la vista previa.", "The preview could not be created.").to_string()
-            })
+            self.preview_failed
+                .then(|| tr("No se pudo crear la vista previa.", "The preview could not be created.").to_string())
         });
 
         match problem {
             Some(message) => {
-                #[cfg(windows)]
-                if let Some(preview) = &mut self.preview {
-                    preview.show(false);
-                }
+                self.hide_preview();
                 Self::problem(ui, canvas, &message);
             }
             None => self.place_preview(ui, canvas, frame),
+        }
+    }
+
+    fn hide_preview(&mut self) {
+        #[cfg(windows)]
+        if let Some(preview) = &mut self.preview {
+            preview.show(false);
         }
     }
 
@@ -349,7 +432,9 @@ impl SharkStreamApp {
         let builder = egui::UiBuilder::new().max_rect(canvas.shrink(24.0)).layout(Layout::top_down(Align::Center));
         let mut ui = ui.new_child(builder);
         ui.add_space((canvas.height() / 2.0 - 70.0).max(0.0));
-        ui.label(RichText::new(tr("Algo no salió bien", "Something went wrong")).font(theme::bold(16.0)).color(theme::ERROR));
+        ui.label(
+            RichText::new(tr("Algo no salió bien", "Something went wrong")).font(theme::bold(16.0)).color(theme::ERROR),
+        );
         ui.add_space(4.0);
         ui.label(RichText::new(message).font(theme::body(theme::TAM_TEXTO)).color(theme::TEXTO));
         ui.label(small(
@@ -430,6 +515,17 @@ fn show_in_folder(file: &Path) {
     }
 }
 
+/// Opens a web page in the browser of the system.
+fn open_page(url: &str) {
+    #[cfg(windows)]
+    let result = std::process::Command::new("explorer").arg(url).spawn();
+    #[cfg(not(windows))]
+    let result = std::process::Command::new("xdg-open").arg(url).spawn();
+    if let Err(error) = result {
+        log::warning(&format!("No se pudo abrir el navegador: {error}"));
+    }
+}
+
 /// Opens the log with the program the system uses for text files.
 fn open_log() {
     let Some(file) = log::path() else { return };
@@ -445,13 +541,13 @@ fn open_log() {
 impl eframe::App for SharkStreamApp {
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.follow_account();
+        self.follow_recording();
+        self.follow_stream();
         self.guard_close(&ctx);
-        self.follow_recording(&ctx);
         self.update_levels();
-        if self.engine.is_ok() {
-            // The meters and the clock move on their own.
-            ctx.request_repaint_after(Duration::from_millis(33));
-        }
+        // The meters, the clocks and the answers of Twitch move on their own.
+        ctx.request_repaint_after(Duration::from_millis(33));
 
         ui.painter().rect_filled(ui.max_rect(), 0.0, theme::FONDO);
         egui::Panel::top("cabecera")

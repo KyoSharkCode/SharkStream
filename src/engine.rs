@@ -204,6 +204,68 @@ impl RecordingError {
     }
 }
 
+/// One of the options of a list (a device, a monitor): its name for people and
+/// its identifier for the engine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choice {
+    pub name: String,
+    pub id: String,
+}
+
+/// Where the stream is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StreamState {
+    Off,
+    Connecting,
+    Live,
+    /// The connection dropped and it is trying again.
+    Reconnecting,
+}
+
+/// Why the stream could not start, or ended badly.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub enum StreamError {
+    NoEncoder,
+    NoOutput,
+    NotStarted(Option<String>),
+    Stopped(i32, Option<String>),
+}
+
+impl StreamError {
+    pub fn message(&self) -> String {
+        let with_reason = |text: &str, reason: &Option<String>| match reason {
+            Some(reason) => format!("{text} ({reason})"),
+            None => text.to_string(),
+        };
+        match self {
+            StreamError::NoEncoder => {
+                tr("No hay ningún codificador de video disponible.", "There is no video encoder available.").to_string()
+            }
+            StreamError::NoOutput => {
+                tr("El motor no pudo preparar el directo.", "The engine could not set up the stream.").to_string()
+            }
+            StreamError::NotStarted(reason) => {
+                with_reason(tr("El directo no pudo empezar.", "The stream could not start."), reason)
+            }
+            StreamError::Stopped(code, reason) => {
+                let text = match code {
+                    // OBS_OUTPUT_CONNECT_FAILED
+                    -2 => tr("No se pudo conectar con Twitch.", "Could not connect to Twitch."),
+                    // OBS_OUTPUT_INVALID_STREAM
+                    -3 => tr("Twitch rechazó la clave de transmisión.", "Twitch refused the stream key."),
+                    // OBS_OUTPUT_DISCONNECTED
+                    -5 => tr("Se perdió la conexión con Twitch.", "The connection to Twitch was lost."),
+                    // OBS_OUTPUT_ENCODE_ERROR
+                    -8 => tr("El codificador falló: el directo se detuvo.", "The encoder failed: the stream stopped."),
+                    _ => tr("El directo se detuvo por un error.", "The stream stopped because of an error."),
+                };
+                with_reason(text, reason)
+            }
+        }
+    }
+}
+
 /// The engine, running. Dropping it shuts the engine down.
 pub struct Engine {
     version: String,
@@ -232,6 +294,17 @@ mod bridge {
     pub const RECORDING_NO_ENCODER: c_int = 1;
     pub const RECORDING_NO_OUTPUT: c_int = 2;
 
+    pub const STREAM_NO_ENCODER: c_int = 1;
+    pub const STREAM_NO_OUTPUT: c_int = 2;
+
+    pub const STREAM_CONNECTING: c_int = 1;
+    pub const STREAM_LIVE: c_int = 2;
+    pub const STREAM_RECONNECTING: c_int = 3;
+
+    pub const LIST_MONITORS: c_int = 2;
+
+    pub type ItemFn = unsafe extern "C" fn(param: *mut c_void, name: *const c_char, id: *const c_char);
+
     extern "C" {
         pub fn ss_set_log(log: LogFn, param: *mut c_void);
         pub fn ss_engine_start(
@@ -244,9 +317,16 @@ mod bridge {
             detail: *mut c_int,
         ) -> c_int;
         pub fn ss_engine_version() -> *const c_char;
-        pub fn ss_show_screen() -> c_int;
+        pub fn ss_show_screen(monitor_id: *const c_char) -> c_int;
+        pub fn ss_list(kind: c_int, item: ItemFn, param: *mut c_void);
+        pub fn ss_audio_set_device(which: c_int, device_id: *const c_char);
+        pub fn ss_stream_start(key: *const c_char, bitrate: c_int) -> c_int;
+        pub fn ss_stream_stop();
+        pub fn ss_stream_state() -> c_int;
+        pub fn ss_stream_result(error: *mut *const c_char) -> c_int;
+        pub fn ss_stream_stats(bytes: *mut u64, dropped: *mut c_int, total: *mut c_int);
         pub fn ss_engine_stop();
-        pub fn ss_audio_start() -> c_int;
+        pub fn ss_audio_start(desktop_id: *const c_char, microphone_id: *const c_char) -> c_int;
         pub fn ss_audio_set_muted(which: c_int, muted: bool);
         pub fn ss_audio_muted(which: c_int) -> bool;
         pub fn ss_audio_peak(which: c_int) -> f32;
@@ -341,10 +421,12 @@ impl Engine {
         Ok(Engine { version })
     }
 
-    /// Puts the first monitor on the canvas.
-    pub fn show_screen(&self) -> Result<(), ScreenError> {
-        // SAFETY: the engine is running (`self` exists).
-        match unsafe { bridge::ss_show_screen() } {
+    /// Puts the monitor `monitor` on the canvas (the first one if it is empty
+    /// or no longer there), or changes to it.
+    pub fn show_screen(&self, monitor: &str) -> Result<(), ScreenError> {
+        let monitor = text(monitor);
+        // SAFETY: the engine is running (`self` exists); the text lives during the call.
+        match unsafe { bridge::ss_show_screen(monitor.as_ptr()) } {
             bridge::OK => Ok(()),
             bridge::SCREEN_NO_SOURCE => Err(ScreenError::NoSource),
             _ => Err(ScreenError::NoMonitor),
@@ -354,16 +436,98 @@ impl Engine {
 
 #[cfg(windows)]
 impl Engine {
-    /// Starts the sound of the computer and the microphone (the devices chosen
-    /// in Windows).
-    pub fn start_sound(&self) {
-        // SAFETY: the engine is running.
-        let created = unsafe { bridge::ss_audio_start() };
+    /// Starts the sound of the computer and the microphone, from the devices
+    /// given (empty: the ones chosen in Windows).
+    pub fn start_sound(&self, desktop: &str, microphone: &str) {
+        let (desktop, microphone) = (text(desktop), text(microphone));
+        // SAFETY: the engine is running; the texts live during the call.
+        let created = unsafe { bridge::ss_audio_start(desktop.as_ptr(), microphone.as_ptr()) };
         for sound in Sound::ALL {
             if created & (1 << sound.index()) == 0 {
                 log::warning(&format!("No se pudo crear la fuente de sonido {sound:?}"));
             }
         }
+    }
+
+    /// Changes the device of a sound (empty: the one of Windows).
+    pub fn set_device(&self, sound: Sound, device: &str) {
+        let device = text(device);
+        // SAFETY: the engine is running; the text lives during the call.
+        unsafe { bridge::ss_audio_set_device(sound.index(), device.as_ptr()) };
+    }
+
+    /// The devices there are for a sound, without the one of Windows.
+    pub fn devices(&self, sound: Sound) -> Vec<Choice> {
+        let mut devices = list(sound.index());
+        // The engine offers it as "default": the window has its own entry for it.
+        devices.retain(|device| device.id != "default");
+        devices
+    }
+
+    /// The monitors there are.
+    pub fn monitors(&self) -> Vec<Choice> {
+        list(bridge::LIST_MONITORS)
+    }
+
+    /// Goes live on Twitch with `key`, at `bitrate` kbps. Connecting takes a
+    /// moment: see [`Engine::stream_state`].
+    pub fn start_stream(&self, key: &str, bitrate: u32) -> Result<(), StreamError> {
+        let key = text(key);
+        // SAFETY: the engine is running; the text lives during the call.
+        let result = unsafe { bridge::ss_stream_start(key.as_ptr(), bitrate as i32) };
+        match result {
+            bridge::OK => {
+                log::info(&format!("Conectando con Twitch a {bitrate} kbps"));
+                Ok(())
+            }
+            bridge::STREAM_NO_ENCODER => Err(StreamError::NoEncoder),
+            bridge::STREAM_NO_OUTPUT => Err(StreamError::NoOutput),
+            _ => Err(StreamError::NotStarted(self.stream_result().1)),
+        }
+        .inspect_err(|error| log::error(&format!("El directo no empezó: {error:?}")))
+    }
+
+    pub fn stop_stream(&self) {
+        log::info("Terminando el directo");
+        // SAFETY: the engine is running.
+        unsafe { bridge::ss_stream_stop() };
+    }
+
+    pub fn stream_state(&self) -> StreamState {
+        // SAFETY: the engine is running.
+        match unsafe { bridge::ss_stream_state() } {
+            bridge::STREAM_CONNECTING => StreamState::Connecting,
+            bridge::STREAM_LIVE => StreamState::Live,
+            bridge::STREAM_RECONNECTING => StreamState::Reconnecting,
+            _ => StreamState::Off,
+        }
+    }
+
+    /// How the last stream ended.
+    pub fn stream_end(&self) -> Result<(), StreamError> {
+        match self.stream_result() {
+            (0, _) => Ok(()),
+            (code, reason) => {
+                log::error(&format!("El directo terminó con el código {code}: {reason:?}"));
+                Err(StreamError::Stopped(code, reason))
+            }
+        }
+    }
+
+    fn stream_result(&self) -> (i32, Option<String>) {
+        let mut error = std::ptr::null();
+        // SAFETY: the engine is running; the text belongs to the engine and is
+        // copied right away.
+        let code = unsafe { bridge::ss_stream_result(&mut error) };
+        (code, engine_text(error))
+    }
+
+    /// What the stream has sent: bytes, and frames dropped of the total.
+    pub fn stream_stats(&self) -> (u64, i32, i32) {
+        let (mut bytes, mut dropped, mut total) = (0, 0, 0);
+        // SAFETY: the engine is running; the three places are valid.
+        unsafe { bridge::ss_stream_stats(&mut bytes, &mut dropped, &mut total) };
+        (bytes, dropped, total)
     }
 
     pub fn set_muted(&self, sound: Sound, muted: bool) {
@@ -457,11 +621,40 @@ impl Engine {
         // SAFETY: the engine is running; the text belongs to the engine and is
         // copied right away.
         let code = unsafe { bridge::ss_recording_result(&mut error) };
-        let reason = (!error.is_null())
-            .then(|| unsafe { std::ffi::CStr::from_ptr(error) }.to_string_lossy().into_owned())
-            .filter(|reason| !reason.is_empty());
-        (code, reason)
+        (code, engine_text(error))
     }
+}
+
+/// A text for the engine; one with a zero inside (which cannot come from the
+/// interface) goes empty.
+#[cfg(windows)]
+fn text(value: &str) -> std::ffi::CString {
+    std::ffi::CString::new(value).unwrap_or_default()
+}
+
+/// A text the engine gave, if there is one and it is not empty.
+#[cfg(windows)]
+fn engine_text(text: *const std::ffi::c_char) -> Option<String> {
+    // SAFETY: a text of the engine ended in zero, read right away.
+    (!text.is_null())
+        .then(|| unsafe { std::ffi::CStr::from_ptr(text) }.to_string_lossy().into_owned())
+        .filter(|text| !text.is_empty())
+}
+
+/// The options of one of the lists of the engine.
+#[cfg(windows)]
+fn list(kind: std::ffi::c_int) -> Vec<Choice> {
+    unsafe extern "C" fn add(param: *mut std::ffi::c_void, name: *const std::ffi::c_char, id: *const std::ffi::c_char) {
+        // SAFETY: `param` is the vector below, alive during `ss_list`.
+        let choices = unsafe { &mut *(param as *mut Vec<Choice>) };
+        if let (Some(name), Some(id)) = (engine_text(name), engine_text(id)) {
+            choices.push(Choice { name, id });
+        }
+    }
+    let mut choices: Vec<Choice> = Vec::new();
+    // SAFETY: the engine is running; `add` only touches `choices`.
+    unsafe { bridge::ss_list(kind, add, &mut choices as *mut Vec<Choice> as *mut std::ffi::c_void) };
+    choices
 }
 
 #[cfg(windows)]
@@ -480,11 +673,39 @@ impl Engine {
         Err(EngineError::Unsupported)
     }
 
-    pub fn show_screen(&self) -> Result<(), ScreenError> {
+    pub fn show_screen(&self, _monitor: &str) -> Result<(), ScreenError> {
         Err(ScreenError::NoSource)
     }
 
-    pub fn start_sound(&self) {}
+    pub fn start_sound(&self, _desktop: &str, _microphone: &str) {}
+
+    pub fn set_device(&self, _sound: Sound, _device: &str) {}
+
+    pub fn devices(&self, _sound: Sound) -> Vec<Choice> {
+        Vec::new()
+    }
+
+    pub fn monitors(&self) -> Vec<Choice> {
+        Vec::new()
+    }
+
+    pub fn start_stream(&self, _key: &str, _bitrate: u32) -> Result<(), StreamError> {
+        Err(StreamError::NoEncoder)
+    }
+
+    pub fn stop_stream(&self) {}
+
+    pub fn stream_state(&self) -> StreamState {
+        StreamState::Off
+    }
+
+    pub fn stream_end(&self) -> Result<(), StreamError> {
+        Ok(())
+    }
+
+    pub fn stream_stats(&self) -> (u64, i32, i32) {
+        (0, 0, 0)
+    }
 
     pub fn set_muted(&self, _sound: Sound, _muted: bool) {}
 

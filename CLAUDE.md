@@ -50,20 +50,46 @@ El plan por etapas y su estado están en `README.md`.
 - La vista previa es una ventana hija sobre la que dibuja el motor (`src/preview.rs`); la
   interfaz no puede pintar encima de ella.
 - Canales de salida del motor: 0 la imagen (la escena), 1 el sonido del equipo y 2 el
-  micrófono (`wasapi_output_capture` / `wasapi_input_capture`, dispositivo `default`).
+  micrófono (`wasapi_output_capture` / `wasapi_input_capture`, con el dispositivo de Ajustes).
   Todo lo que suena va a la mezcla 0, la que oyen la grabación y el directo.
 - Codificador de video: el primero disponible de `obs_nvenc_h264_tex`, `h264_texture_amf`,
   `obs_qsv11_v2` y `obs_x264` (los de GPU solo se registran si la tarjeta está y funciona).
 - Grabación: salida `ffmpeg_muxer` (el proceso `obs-ffmpeg-mux`) en MP4 fragmentado, que
   sigue siendo legible si se corta; CQP 20 o CRF 20, fotograma clave cada 2 s y AAC a
-  192 kbps. No `mp4_output`: avisa de que paró antes de terminar de escribir el archivo. Sus codificadores y su salida se
-  crean en la primera grabación y se reutilizan. Al cerrar la ventana durante una
-  grabación, primero se guarda.
+  192 kbps. No `mp4_output`: avisa de que paró antes de terminar de escribir el archivo.
+  Sus codificadores y su salida se crean en la primera grabación y se reutilizan. Al cerrar la ventana durante una
+  grabación o un directo, primero terminan (y la grabación se guarda).
+- Directo: salida `rtmp_output` con el servicio `rtmp_common` «Twitch», servidor `auto`
+  (el más cercano, que elige Twitch). CBR a la calidad elegida (6000 kbps por omisión),
+  fotograma clave cada 2 s, AAC a 160 kbps y reconexión automática (25 intentos cada
+  2 s). Codificadores propios, aparte de los de la grabación.
+- Monitor y dispositivos de sonido: se eligen en Ajustes. Las listas salen de las
+  propiedades de las propias fuentes (`ss_list`). Vacío significa «el de Windows» o
+  «el primer monitor».
 - `SharkStream.exe --probar-motor` arranca el motor sin ventana, graba tres segundos y
   falla si el archivo no queda escrito o si el registro tiene algún error; lo ejecuta el
   flujo de GitHub (allí no hay GPU: graba con x264). Aquí (Linux) solo se puede comprobar
   con `cargo test` y `cargo check --target x86_64-pc-windows-gnu`.
 - Pendiente para el instalador: el motor necesita el Visual C++ Redistributable.
+- La ventana está en `src/app/`: `mod.rs` (vista previa, medidores y grabación),
+  `live.rs` (directo y cuenta) y `settings_page.rs` (Ajustes). Los ajustes ocupan el
+  sitio de la vista previa, que se oculta: es una ventana aparte y los taparía.
+
+## Twitch
+
+- Client ID público de la aplicación registrada por Kyo: `CLIENT_ID` en `src/twitch.rs`.
+  Es un cliente público (sin secreto), así que se conecta con el flujo de código de
+  dispositivo (`id.twitch.tv/oauth2/device` y `/token`), y se renueva con el
+  `refresh_token` sin secreto.
+- Permisos pedidos: `channel:read:stream_key`, `channel:manage:broadcast`,
+  `user:read:chat` y `user:write:chat` (estos tres para el título y el chat de etapas
+  siguientes, sin volver a pedir permiso).
+- La sesión se guarda en `twitch.dat`, cifrada con DPAPI (`src/secret.rs`). Ni los tokens
+  ni la clave de transmisión se escriben nunca en el registro.
+- Todo lo de red va en hilos propios (`ureq`); la ventana recoge los resultados con
+  `Twitch::events()` en cada fotograma.
+- En este entorno no se puede leer `dev.twitch.tv`: lo de la API se comprobó por búsqueda
+  y se programó a la defensiva. Si Twitch responde algo inesperado, sale en el registro.
 
 ## Convenciones (las de SharkTools)
 

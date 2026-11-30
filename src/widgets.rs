@@ -10,7 +10,6 @@ pub enum ButtonKind {
     /// The main action: raised, with the accent on border and text.
     Primary,
     /// Any other action: transparent with a quiet border.
-    #[allow(dead_code)]
     Plain,
     /// Ends something that is running (a recording, a stream).
     Stop,

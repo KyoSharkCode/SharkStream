@@ -35,8 +35,7 @@ fn main() -> ExitCode {
             .with_min_inner_size([640.0, 420.0]),
         ..Default::default()
     };
-    let result =
-        eframe::run_native("SharkStream", options, Box::new(|cc| Ok(Box::new(app::SharkStreamApp::new(cc)))));
+    let result = eframe::run_native("SharkStream", options, Box::new(|cc| Ok(Box::new(app::SharkStreamApp::new(cc)))));
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -56,11 +55,17 @@ fn test_engine() -> ExitCode {
     };
     log::info(&format!("PRUEBA DEL MOTOR: en marcha, libobs {}", engine.version()));
     // A machine without a monitor (the build server) is not a failure of the engine.
-    match engine.show_screen() {
+    match engine.show_screen("") {
         Ok(()) => log::info("PRUEBA DEL MOTOR: pantalla en la escena"),
         Err(error) => log::warning(&format!("PRUEBA DEL MOTOR: sin pantalla ({})", error.message())),
     }
-    engine.start_sound();
+    engine.start_sound("", "");
+    log::info(&format!(
+        "PRUEBA DEL MOTOR: {} monitores, {} salidas de sonido, {} micrófonos",
+        engine.monitors().len(),
+        engine.devices(engine::Sound::Desktop).len(),
+        engine.devices(engine::Sound::Microphone).len()
+    ));
     match engine.encoder() {
         Some(encoder) => log::info(&format!("PRUEBA DEL MOTOR: codificador {}", encoder.name())),
         None => log::error("PRUEBA DEL MOTOR: sin codificador de video"),
