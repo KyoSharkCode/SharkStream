@@ -37,7 +37,7 @@ respaldado por el OBS Project.**
 
 | Etapa | Qué incluye | Estado |
 | --- | --- | --- |
-| 0. Cimientos | Motor fijado y compilado en GitHub, licencia y créditos | En curso |
+| 0. Cimientos | Motor fijado y compilado en GitHub, licencia y créditos | Hecha |
 | 1. Primer latido | La aplicación arranca el motor y muestra la pantalla en la vista previa | Pendiente |
 | 2. Grabar y transmitir | Codificador de GPU, audio, grabación y directo por RTMP | Pendiente |
 | 3. Escenas y fuentes | Ventana, juego, cámara, imagen y navegador, con capas | Pendiente |
