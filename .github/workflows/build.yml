@@ -32,6 +32,20 @@ jobs:
           path: motor/salida
           key: motor-x64-${{ steps.motor.outputs.commit }}-${{ hashFiles('motor/version.txt', 'motor/compilar.ps1') }}
 
+      # El módulo de cámaras necesita ATL para las herramientas 14.44, que la
+      # imagen de GitHub no trae: se añade con el instalador de Visual Studio.
+      - name: Instalar ATL
+        if: steps.guardado.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $instalador = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vs_installer.exe"
+          $argumentos = "modify --installPath `"$vs`" --add Microsoft.VisualStudio.Component.VC.14.44.17.14.ATL --quiet --norestart --nocache"
+          $proceso = Start-Process -FilePath $instalador -ArgumentList $argumentos -Wait -PassThru
+          # 3010: instalado, pero pide reiniciar.
+          if ($proceso.ExitCode -notin 0, 3010) { throw "El instalador de Visual Studio terminó con el código $($proceso.ExitCode)" }
+          if (-not (Test-Path "$vs\VC\Tools\MSVC\14.44*\atlmfc\include\atlbase.h")) { throw 'ATL no quedó instalado' }
+
       - name: Compilar el motor
         if: steps.guardado.outputs.cache-hit != 'true'
         shell: pwsh

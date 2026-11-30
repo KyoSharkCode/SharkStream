@@ -38,7 +38,7 @@ OBS, sus guiones, los VST y el hardware de captura profesional.
 ## Compilar en Windows
 
 Hace falta Windows de 64 bits, Visual Studio 2026 (con «Desarrollo para el escritorio con
-C++» y el SDK de Windows 10.0.26100), CMake 3.28 o posterior, Git y PowerShell 7.
+C++», las herramientas MSVC v143 14.44 con su ATL y el SDK de Windows 10.0.26100), CMake 3.28 o posterior, Git y PowerShell 7.
 
 ```bash
 git submodule update --init --recursive --depth 1
