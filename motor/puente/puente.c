@@ -227,8 +227,9 @@ void ss_list(int kind, ss_item_fn fn, void *param)
  * The application keeps the description of the scenes and builds them here.
  * A scene is handed out as its obs_scene_t and a layer as its obs_sceneitem_t,
  * with a reference of the application on each one, given back with
- * ss_layer_release and ss_scene_destroy. Both are private: their names do not
- * need to be unique. */
+ * ss_layer_release and ss_scene_destroy. The sources of the layers are
+ * private, so their names do not need to be unique; the scenes are on the main
+ * canvas, which renames a repeated name (only inside the engine). */
 
 /* Whether the engine has the source type `type` (its module loaded). */
 bool ss_type_exists(const char *type)
@@ -242,9 +243,13 @@ bool ss_type_exists(const char *type)
 	return false;
 }
 
+/* Scenes belong to the main canvas (the one the outputs use). */
 void *ss_scene_create(const char *name)
 {
-	return obs_scene_create_private(name);
+	obs_canvas_t *canvas = obs_get_main_canvas();
+	obs_scene_t *scene = obs_canvas_scene_create(canvas, name);
+	obs_canvas_release(canvas);
+	return scene;
 }
 
 /* Puts the scene on the canvas: it is what the preview, the recordings and

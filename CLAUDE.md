@@ -67,8 +67,8 @@ El plan por etapas y su estado están en `README.md`.
   las propias fuentes (`ss_list`). Vacío significa «el de Windows».
 - Escenas y capas: la descripción guardada es `src/scenes.rs` (`escenas.json`); el
   escenario (`src/stage.rs`) las construye en el motor y aplica cada cambio a las dos
-  cosas a la vez. En el motor son escenas y fuentes privadas (`obs_scene_create_private`,
-  `obs_source_create_private`): sus nombres no tienen que ser únicos. Rust guarda una
+  cosas a la vez. En el motor, las escenas van en el lienzo principal (`obs_canvas_scene_create`, como
+  pide OBS 33) y las fuentes de las capas son privadas (`obs_source_create_private`). Rust guarda una
   referencia a cada capa (`obs_sceneitem_addref`) y la devuelve antes de cerrar el motor.
   En la lista, la primera capa es la de delante; el motor cuenta desde la de atrás.
 - Tipos de capa: pantalla (`monitor_capture`), ventana (`window_capture`), juego
