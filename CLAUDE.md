@@ -18,6 +18,9 @@ El plan por etapas y su estado están en `README.md`.
 - **Captura de juego:** se incluye la del motor (inyección). Falta probar cómo se lleva con
   los anti-cheat compilada por nosotras.
 - **Obligatorio:** fuente de navegador y Spout2.
+- **Twitch es la plataforma base**, con integración nativa (cuenta, chat, título) desde
+  que haya directo. Sin servidor propio ni base de datos: la aplicación habla con Twitch
+  desde el PC de cada persona. Kick y las demás, después.
 - **Licencia:** GPL-3.0, con política de marca aparte (`MARCA.md`).
 
 ## Reglas
@@ -31,6 +34,25 @@ El plan por etapas y su estado están en `README.md`.
 - **Compilar y probar.** El motor y la aplicación solo se compilan en Windows: lo hace
   GitHub Actions (`.github/workflows/build.yml`) y Kyo prueba el resultado en su PC
   (RTX 5070, así que NVENC primero).
+
+## Cómo se habla con el motor
+
+- Solo `motor/puente/puente.c` incluye las cabeceras de libobs; Rust llama a sus funciones
+  `ss_…` (declaradas en `src/engine.rs`). Lo nuevo del motor se añade ahí.
+- Los módulos se cargan uno a uno (`obs_open_module` + `obs_init_module`): el cargador de
+  OBS 33 (`obs_load_core_modules`) se detiene en el primero que falte de su lista completa,
+  y `obs_load_all_modules` ya no hace nada. La lista está en `puente.c` y debe coincidir
+  con la de `motor/compilar.ps1`.
+- El motor busca sus datos en `../../data/libobs` desde el directorio de trabajo: la
+  aplicación se coloca en `bin\64bit` y cambia a esa carpeta al arrancar.
+- Las escenas pertenecen a un lienzo, que guarda su propia referencia: al cerrar hay que
+  retirarlas (`obs_source_remove`) antes de soltarlas.
+- La vista previa es una ventana hija sobre la que dibuja el motor (`src/preview.rs`); la
+  interfaz no puede pintar encima de ella.
+- `SharkStream.exe --probar-motor` arranca el motor sin ventana y falla si el registro
+  tiene algún error; lo ejecuta el flujo de GitHub. Aquí (Linux) solo se puede comprobar
+  con `cargo test` y `cargo check --target x86_64-pc-windows-gnu`.
+- Pendiente para el instalador: el motor necesita el Visual C++ Redistributable.
 
 ## Convenciones (las de SharkTools)
 

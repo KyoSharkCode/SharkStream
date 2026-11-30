@@ -4,8 +4,9 @@ Aplicación para transmitir en directo y grabar en Windows, pensada para VTubers
 de contenido. Gratuita y de código abierto. Forma parte de
 [SharkTools](https://github.com/KyoSharkCode/SharkTools), la familia de aplicaciones Shark.
 
-> **En desarrollo.** Todavía no hay una versión para descargar: por ahora este repositorio
-> solo compila el motor. El plan está más abajo.
+> **En desarrollo.** Todavía no hay una versión publicada. Las compilaciones de prueba
+> salen del flujo «Compilación» (pestaña *Actions*): la descarga `SharkStream-windows-x64`
+> trae la aplicación lista para abrir (`bin\64bit\SharkStream.exe`). El plan está más abajo.
 
 ## Qué será
 
@@ -28,7 +29,8 @@ SharkStream tiene dos partes:
   `motor/obs-studio`, fijado en una versión concreta y **sin modificar**; ver
   [`motor/README.md`](motor/README.md).
 - **La aplicación** es nuestra: la ventana, las escenas, las funciones propias (Spout2,
-  lienzo vertical) y el instalador. Aún no está en el repositorio.
+  lienzo vertical) y el instalador. Está en `src/` (Rust, con egui) y habla con el motor a
+  través de un puente pequeño en C, `motor/puente/puente.c`.
 
 SharkStream es un proyecto independiente. **No forma parte de OBS Studio ni está
 respaldado por el OBS Project.**
@@ -38,8 +40,8 @@ respaldado por el OBS Project.**
 | Etapa | Qué incluye | Estado |
 | --- | --- | --- |
 | 0. Cimientos | Motor fijado y compilado en GitHub, licencia y créditos | Hecha |
-| 1. Primer latido | La aplicación arranca el motor y muestra la pantalla en la vista previa | Pendiente |
-| 2. Grabar y transmitir | Codificador de GPU, audio, grabación y directo por RTMP | Pendiente |
+| 1. Primer latido | La aplicación arranca el motor y muestra la pantalla en la vista previa | En pruebas |
+| 2. Grabar y transmitir | Codificador de GPU, audio, grabación y directo en Twitch, con la cuenta conectada | Pendiente |
 | 3. Escenas y fuentes | Ventana, juego, cámara, imagen y navegador, con capas | Pendiente |
 | 4. Spout2 | Fuente propia para el avatar | Pendiente |
 | 5. Lienzo vertical | Una escena, dos disposiciones | Pendiente |
@@ -47,9 +49,15 @@ respaldado por el OBS Project.**
 
 ## Compilar
 
-El motor se compila solo en GitHub con cada cambio (pestaña *Actions*, flujo
-«Compilación») y el resultado queda como descarga del flujo. Para compilarlo en un PC con
-Windows, ver [`motor/README.md`](motor/README.md).
+Todo se compila solo en GitHub con cada cambio (pestaña *Actions*, flujo «Compilación»):
+primero el motor, luego la aplicación enlazada con él, y al final una prueba que arranca
+el motor de verdad (`SharkStream.exe --probar-motor`).
+
+En un PC con Windows: primero el motor (ver [`motor/README.md`](motor/README.md)) y después
+`cargo build --release`. El ejecutable tiene que quedar en `bin\64bit`, junto a `obs.dll`,
+dentro de la estructura del motor (`bin`, `core` y `data`).
+
+Si algo falla al usarla, el detalle queda en `%APPDATA%\SharkStream\registro.txt`.
 
 ```bash
 git clone --recurse-submodules --shallow-submodules https://github.com/KyoSharkCode/SharkStream
