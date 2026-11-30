@@ -61,6 +61,15 @@ if (-not (Test-Path (Join-Path $obs 'deps/libdshowcapture/src/CMakeLists.txt')) 
     Ejecutar git @('-C', $obs, 'submodule', 'update', '--init', '--recursive', '--depth', '1')
 }
 
+# OBS saca su versión de la etiqueta de Git, y el submódulo se descarga sin
+# etiquetas. La configuración principal la recibe por OBS_VERSION_OVERRIDE, pero la
+# de 32 bits que lanza por su cuenta (para los ayudantes de captura) no: se le deja
+# la etiqueta puesta en la copia local.
+$descrita = (git -C $obs describe --always --tags 2>$null)
+if ("$descrita" -notlike "$version*") {
+    Ejecutar git @('-C', $obs, 'tag', '-f', $version, 'HEAD')
+}
+
 Push-Location $obs
 try {
     Write-Host "== Configurar el motor (OBS $version) =="
