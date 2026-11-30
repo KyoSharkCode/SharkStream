@@ -214,6 +214,9 @@ void ss_engine_stop(void)
 		screen = NULL;
 	}
 	if (scene) {
+		/* The canvas keeps its own reference to each of its scenes until
+		 * the scene is removed from it. */
+		obs_source_remove(obs_scene_get_source(scene));
 		obs_scene_release(scene);
 		scene = NULL;
 	}
