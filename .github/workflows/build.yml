@@ -7,6 +7,18 @@ on:
   workflow_dispatch:
 
 jobs:
+  # Las pruebas de lo que no toca el motor (textos, carpetas, registro) no
+  # necesitan Windows.
+  linux:
+    name: Linux (pruebas)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Tests
+        run: cargo test
+
   # El motor: libobs y sus módulos, sin la interfaz de OBS. Tarda, así que el
   # resultado se guarda y solo se vuelve a compilar si cambia algo de motor/.
   motor:
@@ -63,4 +75,60 @@ jobs:
         with:
           name: SharkStream-motor-windows-x64
           path: motor/salida
+          if-no-files-found: error
+
+  # La aplicación, enlazada con el motor y probada con él.
+  aplicacion:
+    name: Aplicación (Windows)
+    needs: motor
+    runs-on: windows-2025-vs2026
+    env:
+      # Sin el motor compilado, que la compilación falle en vez de dar un programa a medias.
+      SHARKSTREAM_EXIGIR_MOTOR: "1"
+    steps:
+      # Del motor solo hacen falta sus cabeceras: sin los submódulos del propio OBS.
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Bajar el motor
+        uses: actions/download-artifact@v4
+        with:
+          name: SharkStream-motor-windows-x64
+          path: motor/salida
+
+      - name: Tests
+        run: cargo test --release --lib
+
+      - name: Compilar
+        run: cargo build --release
+
+      # La carpeta que se reparte: la aplicación dentro de la estructura del
+      # motor (bin, core y data) y los textos legales.
+      - name: Empaquetar
+        shell: pwsh
+        run: |
+          $destino = "dist\SharkStream"
+          New-Item -ItemType Directory -Force $destino | Out-Null
+          Copy-Item motor\salida\bin, motor\salida\core, motor\salida\data $destino -Recurse
+          Copy-Item target\release\SharkStream.exe "$destino\bin\64bit\"
+          Copy-Item LICENSE, MARCA.md, motor\salida\LICENCIA-OBS.txt, motor\salida\AUTORES-OBS.txt, motor\salida\VERSION-MOTOR.txt $destino
+
+      # Arranca el motor de verdad, sin ventana, y lo cierra. El servidor no
+      # tiene tarjeta gráfica ni monitor: basta con que el motor arranque.
+      - name: Probar el motor
+        shell: pwsh
+        run: |
+          $env:SHARKSTREAM_DATOS = "$env:RUNNER_TEMP\datos"
+          $proceso = Start-Process -FilePath "dist\SharkStream\bin\64bit\SharkStream.exe" -ArgumentList "--probar-motor" -Wait -PassThru
+          if (Test-Path "$env:SHARKSTREAM_DATOS\registro.txt") { Get-Content "$env:SHARKSTREAM_DATOS\registro.txt" }
+          if ($proceso.ExitCode -ne 0) { throw "La prueba del motor terminó con el código $($proceso.ExitCode)" }
+
+      - name: Subir la aplicación
+        uses: actions/upload-artifact@v4
+        with:
+          name: SharkStream-windows-x64
+          path: dist/SharkStream
           if-no-files-found: error

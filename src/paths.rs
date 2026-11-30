@@ -1,0 +1,70 @@
+//! Where things are: the installed application and the data of the user.
+//!
+//! The installed application keeps the layout of its engine:
+//!
+//! ```text
+//! SharkStream/
+//!   bin/64bit/SharkStream.exe   the application, next to obs.dll
+//!   core/<module>/              the modules of the engine
+//!   data/libobs/                the effects of the engine
+//! ```
+
+use std::path::{Path, PathBuf};
+
+/// Overrides the data folder (used by the tests of the build).
+pub const DATA_VARIABLE: &str = "SHARKSTREAM_DATOS";
+
+/// The folder with the settings and the log of the user: `%APPDATA%\SharkStream`
+/// on Windows.
+pub fn data_dir() -> PathBuf {
+    if let Some(folder) = std::env::var_os(DATA_VARIABLE).filter(|value| !value.is_empty()) {
+        return PathBuf::from(folder);
+    }
+    #[cfg(windows)]
+    let base = std::env::var_os("APPDATA").map(PathBuf::from);
+    #[cfg(not(windows))]
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")));
+    base.unwrap_or_else(std::env::temp_dir).join("SharkStream")
+}
+
+/// The log of the current run.
+pub fn log_file() -> PathBuf {
+    data_dir().join("registro.txt")
+}
+
+/// The folder that holds `bin`, `core` and `data`, given the executable inside
+/// `bin/64bit`. `None` if the engine is not around it.
+pub fn install_base(executable: &Path) -> Option<PathBuf> {
+    let base = executable.parent()?.parent()?.parent()?;
+    base.join("data").join("libobs").is_dir().then(|| base.to_path_buf())
+}
+
+/// A path as libobs wants it: UTF-8 with forward slashes.
+pub fn for_engine(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_engine_around_the_executable() {
+        let root = std::env::temp_dir().join(format!("sharkstream-paths-{}", std::process::id()));
+        let bin = root.join("bin").join("64bit");
+        std::fs::create_dir_all(&bin).unwrap();
+        let executable = bin.join("SharkStream.exe");
+
+        assert_eq!(install_base(&executable), None);
+        std::fs::create_dir_all(root.join("data").join("libobs")).unwrap();
+        assert_eq!(install_base(&executable), Some(root.clone()));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn engine_paths_use_forward_slashes() {
+        assert_eq!(for_engine(Path::new("C:\\Programas\\SharkStream")), "C:/Programas/SharkStream");
+    }
+}
