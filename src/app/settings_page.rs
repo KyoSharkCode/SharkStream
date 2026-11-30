@@ -214,6 +214,13 @@ impl SharkStreamApp {
                 ));
                 ui.add_space(4.0);
                 ui.label(RichText::new(code).font(theme::bold(26.0)).color(theme::ACENTO));
+                ui.label(small(
+                    tr(
+                        "Aprueba solo el código que te muestra SharkStream ahora. Nunca escribas en Twitch un código que te pase otra persona: le darías acceso a tu cuenta.",
+                        "Only approve the code SharkStream shows you now. Never type into Twitch a code someone else gives you: you would give them access to your account.",
+                    ),
+                    theme::AVISO,
+                ));
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     if widgets::text_button(ui, tr("Abrir la página otra vez", "Open the page again"), theme::ACENTO)
