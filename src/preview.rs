@@ -13,7 +13,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_NCHITTEST, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_VISIBLE,
 };
 
-use crate::engine::{ss_preview_create, ss_preview_destroy, ss_preview_resize};
+use crate::engine::{ss_preview_create, ss_preview_destroy, ss_preview_resize, ss_preview_set_box};
 use sharkstream::log;
 use sharkstream::scenes::Canvas;
 
@@ -29,7 +29,8 @@ pub struct Area {
 pub struct Preview {
     window: HWND,
     display: *mut c_void,
-    canvas: Canvas,
+    /// The box last given to the engine, not to repeat it on every frame.
+    shown_box: Option<([f32; 4], bool)>,
     area: Area,
     visible: bool,
 }
@@ -107,7 +108,7 @@ impl Preview {
             return None;
         }
         log::info(&format!("Vista previa {canvas:?} creada ({}x{})", area.width, area.height));
-        Some(Preview { window, display, canvas, area, visible: true })
+        Some(Preview { window, display, shown_box: None, area, visible: true })
     }
 
     /// Moves the preview to `area`.
@@ -133,6 +134,18 @@ impl Preview {
         self.show(true);
     }
 
+    /// The box of the chosen source, in pixels of the canvas (`[x0, y0, x1,
+    /// y1]`), with its handles or not; `None` for no box.
+    pub fn set_box(&mut self, chosen: Option<([f32; 4], bool)>) {
+        if chosen == self.shown_box {
+            return;
+        }
+        let ([x0, y0, x1, y1], handles) = chosen.unwrap_or(([0.0; 4], false));
+        // SAFETY: `display` lives as long as `self`.
+        unsafe { ss_preview_set_box(self.display, chosen.is_some(), handles, x0, y0, x1, y1) };
+        self.shown_box = chosen;
+    }
+
     /// Shows or hides the preview (hidden while something of the interface has
     /// to be drawn in its place).
     pub fn show(&mut self, visible: bool) {
@@ -148,7 +161,7 @@ impl Drop for Preview {
     fn drop(&mut self) {
         // SAFETY: both were created in `new` and are not used after this.
         unsafe {
-            ss_preview_destroy(self.display, self.canvas.index());
+            ss_preview_destroy(self.display);
             DestroyWindow(self.window);
         }
     }

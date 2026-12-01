@@ -1015,14 +1015,72 @@ void ss_engine_stop(void)
 	obs_shutdown();
 }
 
-/* Draws a canvas inside its preview, as large as it fits and centred. `param`
- * is the canvas (SS_CANVAS_…). */
+/* ---- Previews ----
+ *
+ * A preview is a display of the engine drawing one canvas on a window of the
+ * application, plus the box of the chosen source, which the application
+ * updates while it is moved (from its thread) and the engine draws (from its
+ * own). */
+
+struct preview {
+	obs_display_t *display;
+	int canvas;
+	pthread_mutex_t mutex;
+	/* The box of the chosen source, in pixels of the canvas, and whether it
+	 * shows (and its handles: not on a locked source). */
+	bool has_box;
+	bool handles;
+	float box[4];
+};
+
+/* Fills a rectangle in pixels of the canvas with the current solid colour. */
+static void fill_rect(float x, float y, float cx, float cy)
+{
+	if (cx <= 0.0f || cy <= 0.0f)
+		return;
+	gs_matrix_push();
+	gs_matrix_translate3f(x, y, 0.0f);
+	gs_draw_quadf(NULL, 0, cx, cy);
+	gs_matrix_pop();
+}
+
+/* The box of the chosen source: a thin frame in the colour of the brand, with
+ * a square at each corner. `pixel` is the size of a pixel of the screen in
+ * pixels of the canvas. */
+static void draw_box(const float box[4], bool handles, float pixel)
+{
+	gs_effect_t *solid = obs_get_base_effect(OBS_EFFECT_SOLID);
+	gs_eparam_t *color = gs_effect_get_param_by_name(solid, "color");
+	struct vec4 accent;
+	/* #4FC3D1, the accent of the theme. */
+	vec4_set(&accent, 0x4F / 255.0f, 0xC3 / 255.0f, 0xD1 / 255.0f, 1.0f);
+
+	float x0 = box[0], y0 = box[1], x1 = box[2], y1 = box[3];
+	float line = 2.0f * pixel;
+	float handle = 9.0f * pixel;
+
+	gs_effect_set_vec4(color, &accent);
+	while (gs_effect_loop(solid, "Solid")) {
+		fill_rect(x0 - line / 2, y0 - line / 2, x1 - x0 + line, line);
+		fill_rect(x0 - line / 2, y1 - line / 2, x1 - x0 + line, line);
+		fill_rect(x0 - line / 2, y0 - line / 2, line, y1 - y0 + line);
+		fill_rect(x1 - line / 2, y0 - line / 2, line, y1 - y0 + line);
+		if (handles) {
+			float corners[4][2] = {{x0, y0}, {x1, y0}, {x0, y1}, {x1, y1}};
+			for (int i = 0; i < 4; i++)
+				fill_rect(corners[i][0] - handle / 2, corners[i][1] - handle / 2, handle, handle);
+		}
+	}
+}
+
+/* Draws a canvas inside its preview, as large as it fits and centred, and the
+ * box of the chosen source over it. */
 static void draw_preview(void *param, uint32_t cx, uint32_t cy)
 {
-	int canvas = (int)(intptr_t)param;
+	struct preview *preview = param;
 	struct obs_video_info video;
 
-	if (!canvas_video_info(canvas, &video) || !video.base_width || !video.base_height || !cx || !cy)
+	if (!canvas_video_info(preview->canvas, &video) || !video.base_width || !video.base_height || !cx || !cy)
 		return;
 
 	float scale_x = (float)cx / (float)video.base_width;
@@ -1037,10 +1095,19 @@ static void draw_preview(void *param, uint32_t cx, uint32_t cy)
 	gs_projection_push();
 	gs_ortho(0.0f, (float)video.base_width, 0.0f, (float)video.base_height, -100.0f, 100.0f);
 	gs_set_viewport(x, y, width, height);
-	if (canvas == SS_CANVAS_VERTICAL)
+	if (preview->canvas == SS_CANVAS_VERTICAL)
 		obs_render_canvas_texture_src_color_only(vertical);
 	else
 		obs_render_main_texture_src_color_only();
+
+	pthread_mutex_lock(&preview->mutex);
+	bool has_box = preview->has_box;
+	bool handles = preview->handles;
+	float box[4] = {preview->box[0], preview->box[1], preview->box[2], preview->box[3]};
+	pthread_mutex_unlock(&preview->mutex);
+	if (has_box && scale > 0.0f)
+		draw_box(box, handles, 1.0f / scale);
+
 	gs_projection_pop();
 	gs_viewport_pop();
 }
@@ -1056,21 +1123,45 @@ void *ss_preview_create(void *hwnd, uint32_t cx, uint32_t cy, uint32_t backgroun
 	data.format = GS_BGRA;
 	data.zsformat = GS_ZS_NONE;
 
-	obs_display_t *display = obs_display_create(&data, background);
-	if (!display)
+	struct preview *preview = bzalloc(sizeof(*preview));
+	preview->canvas = canvas;
+	pthread_mutex_init(&preview->mutex, NULL);
+	preview->display = obs_display_create(&data, background);
+	if (!preview->display) {
+		pthread_mutex_destroy(&preview->mutex);
+		bfree(preview);
 		return NULL;
+	}
 
-	obs_display_add_draw_callback(display, draw_preview, (void *)(intptr_t)canvas);
-	return display;
+	obs_display_add_draw_callback(preview->display, draw_preview, preview);
+	return preview;
 }
 
-void ss_preview_resize(void *preview, uint32_t cx, uint32_t cy)
+void ss_preview_resize(void *handle, uint32_t cx, uint32_t cy)
 {
-	obs_display_resize(preview, cx, cy);
+	struct preview *preview = handle;
+	obs_display_resize(preview->display, cx, cy);
 }
 
-void ss_preview_destroy(void *preview, int canvas)
+/* The box of the chosen source (in pixels of the canvas), or none. */
+void ss_preview_set_box(void *handle, bool show, bool handles, float x0, float y0, float x1, float y1)
 {
-	obs_display_remove_draw_callback(preview, draw_preview, (void *)(intptr_t)canvas);
-	obs_display_destroy(preview);
+	struct preview *preview = handle;
+	pthread_mutex_lock(&preview->mutex);
+	preview->has_box = show;
+	preview->handles = handles;
+	preview->box[0] = x0;
+	preview->box[1] = y0;
+	preview->box[2] = x1;
+	preview->box[3] = y1;
+	pthread_mutex_unlock(&preview->mutex);
+}
+
+void ss_preview_destroy(void *handle)
+{
+	struct preview *preview = handle;
+	obs_display_remove_draw_callback(preview->display, draw_preview, preview);
+	obs_display_destroy(preview->display);
+	pthread_mutex_destroy(&preview->mutex);
+	bfree(preview);
 }

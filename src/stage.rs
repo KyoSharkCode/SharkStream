@@ -285,6 +285,12 @@ impl Stage {
         }
     }
 
+    /// The size of the picture of a source, if it has one yet.
+    pub fn source_size(&self, engine: &Engine, index: usize) -> Option<(u32, u32)> {
+        let size = engine.source_size(self.source(index)?);
+        (size.0 > 0 && size.1 > 0).then_some(size)
+    }
+
     /// The options a source offers for one of its settings.
     pub fn options(&self, engine: &Engine, index: usize, setting: &str) -> Vec<Choice> {
         self.source(index).map(|source| engine.source_options(source, setting)).unwrap_or_default()

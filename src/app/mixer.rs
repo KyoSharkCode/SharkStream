@@ -12,7 +12,7 @@ use crate::theme;
 use crate::widgets::{self, ButtonKind};
 
 /// The width of a strip.
-const STRIP: f32 = 150.0;
+const STRIP: f32 = 160.0;
 
 impl SharkStreamApp {
     pub(super) fn mixer(&mut self, ui: &mut Ui) {
@@ -58,7 +58,10 @@ impl SharkStreamApp {
                 ui.set_width(STRIP - 20.0);
                 ui.with_layout(Layout::top_down(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.y = 4.0;
-                    ui.label(RichText::new(sound.name()).font(theme::bold(theme::TAM_TEXTO_PEQUENO + 0.5)));
+                    ui.add(
+                        egui::Label::new(RichText::new(sound.name()).font(theme::bold(theme::TAM_TEXTO_PEQUENO)))
+                            .truncate(),
+                    );
                     let db = if *volume <= -60.0 {
                         "−∞ dB".to_string()
                     } else {

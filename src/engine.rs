@@ -338,6 +338,7 @@ mod bridge {
         pub fn ss_source_settings(source: *mut c_void) -> *mut c_char;
         pub fn ss_free(memory: *mut c_void);
         pub fn ss_source_options(source: *mut c_void, setting: *const c_char, item: ItemFn, param: *mut c_void);
+        pub fn ss_source_size(source: *mut c_void, width: *mut u32, height: *mut u32);
         pub fn ss_performance(cpu: *mut f64, fps: *mut f64, lagged: *mut u32, total: *mut u32);
         pub fn ss_list(kind: c_int, item: ItemFn, param: *mut c_void);
         pub fn ss_audio_set_device(which: c_int, device_id: *const c_char);
@@ -359,12 +360,13 @@ mod bridge {
         pub fn ss_recording_result(error: *mut *const c_char) -> c_int;
         pub fn ss_preview_create(hwnd: *mut c_void, cx: u32, cy: u32, background: u32, canvas: c_int) -> *mut c_void;
         pub fn ss_preview_resize(preview: *mut c_void, cx: u32, cy: u32);
-        pub fn ss_preview_destroy(preview: *mut c_void, canvas: c_int);
+        pub fn ss_preview_set_box(preview: *mut c_void, show: bool, handles: bool, x0: f32, y0: f32, x1: f32, y1: f32);
+        pub fn ss_preview_destroy(preview: *mut c_void);
     }
 }
 
 #[cfg(windows)]
-pub use bridge::{ss_preview_create, ss_preview_destroy, ss_preview_resize};
+pub use bridge::{ss_preview_create, ss_preview_destroy, ss_preview_resize, ss_preview_set_box};
 
 /// What libobs logs goes to the log of SharkStream.
 #[cfg(windows)]
@@ -563,6 +565,14 @@ impl Engine {
             )
         };
         choices
+    }
+
+    /// The size of the picture of the source, in pixels (0 while it has none).
+    pub fn source_size(&self, source: SourceHandle) -> (u32, u32) {
+        let (mut width, mut height) = (0, 0);
+        // SAFETY: a source of this engine; the two places are valid.
+        unsafe { bridge::ss_source_size(source.0, &mut width, &mut height) };
+        (width, height)
     }
 
     pub fn performance(&self) -> Performance {
@@ -883,6 +893,10 @@ impl Engine {
 
     pub fn source_options(&self, _source: SourceHandle, _setting: &str) -> Vec<Choice> {
         Vec::new()
+    }
+
+    pub fn source_size(&self, _source: SourceHandle) -> (u32, u32) {
+        (0, 0)
     }
 
     pub fn performance(&self) -> Performance {

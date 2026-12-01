@@ -10,10 +10,12 @@
 //!
 //! - `mod.rs`: the window, the previews, the recording and the bars.
 //! - `live.rs`: the stream and the Twitch account.
+//! - `canvas_edit.rs`: choosing, moving and resizing sources on the previews.
 //! - `mixer.rs`: the mixer.
 //! - `scenes_panel.rs`: the scenes and sources (left) and the chosen source (right).
 //! - `settings_page.rs`: the settings, shown in the place of the previews.
 
+mod canvas_edit;
 mod live;
 mod mixer;
 mod scenes_panel;
@@ -121,6 +123,8 @@ pub struct SharkStreamApp {
     recordings_dir: PathBuf,
     /// A volume was changed and is saved once the mouse lets go.
     volume_unsaved: bool,
+    /// A source being moved or resized on a preview.
+    drag: Option<canvas_edit::Drag>,
 }
 
 impl SharkStreamApp {
@@ -170,6 +174,7 @@ impl SharkStreamApp {
             performance_read: Instant::now() - Duration::from_secs(5),
             recordings_dir: paths::recordings_dir(),
             volume_unsaved: false,
+            drag: None,
         }
     }
 
@@ -521,7 +526,10 @@ impl SharkStreamApp {
                 self.hide_preview(canvas);
                 Self::problem(ui, rect, &message);
             }
-            None => self.place_preview(ui, canvas, rect, frame),
+            None => {
+                self.place_preview(ui, canvas, rect, frame);
+                self.edit_canvas(ui, canvas, rect);
+            }
         }
     }
 

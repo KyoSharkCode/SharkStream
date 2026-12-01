@@ -21,11 +21,11 @@ use crate::widgets;
 /// What the panels remember between frames.
 pub struct PanelState {
     /// The chosen source of the current scene.
-    selected: Option<usize>,
+    pub(super) selected: Option<usize>,
     /// A scene being renamed, with the text so far.
     renaming_scene: Option<(usize, String)>,
     /// The canvas whose placement the right column shows.
-    placing: Canvas,
+    pub(super) placing: Canvas,
     /// The options of the settings of the chosen source, read when it is
     /// chosen (reading them is slow: windows, cameras…).
     options: HashMap<&'static str, Vec<Choice>>,
@@ -38,7 +38,7 @@ impl Default for PanelState {
 }
 
 impl PanelState {
-    fn select(&mut self, layer: Option<usize>) {
+    pub(super) fn select(&mut self, layer: Option<usize>) {
         if self.selected != layer {
             self.selected = layer;
             self.options.clear();
@@ -228,7 +228,10 @@ fn sources_list(ui: &mut Ui, stage: &Stage, state: &mut PanelState, actions: &mu
     panel_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.set_min_height(ui.available_height());
+        let count = stage.layers().len();
+        let selected = state.selected.filter(|&index| index < count);
         heading(ui, tr("Fuentes", "Sources"), |ui| {
+            // Right to left: add, then the tools for the chosen source.
             ui.menu_button(RichText::new("+").font(theme::bold(theme::TAM_TEXTO + 2.0)).color(theme::ACENTO), |ui| {
                 for kind in Kind::ALL {
                     if ui.button(kind.name()).clicked() {
@@ -239,6 +242,18 @@ fn sources_list(ui: &mut Ui, stage: &Stage, state: &mut PanelState, actions: &mu
             })
             .response
             .on_hover_text(tr("Añadir una fuente", "Add a source"));
+            let index = selected.unwrap_or(0);
+            let has = selected.is_some();
+            if widgets::icon_button(ui, "✕", tr("Quitar la fuente elegida", "Remove the chosen source"), has).clicked()
+            {
+                actions.push(Action::RemoveLayer(index));
+            }
+            if widgets::icon_button(ui, "▼", tr("Más atrás", "Further back"), has && index + 1 < count).clicked() {
+                actions.push(Action::MoveLayer(index, false));
+            }
+            if widgets::icon_button(ui, "▲", tr("Más adelante", "Further front"), has && index > 0).clicked() {
+                actions.push(Action::MoveLayer(index, true));
+            }
         });
         ui.label(small(
             tr(
@@ -254,50 +269,20 @@ fn sources_list(ui: &mut Ui, stage: &Stage, state: &mut PanelState, actions: &mu
                 theme::TEXTO_SECUNDARIO,
             ));
         }
-        let count = stage.layers().len();
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, true])
-            .max_height((ui.available_height() - 40.0).max(80.0))
-            .show(ui, |ui| {
-                for (index, layer) in stage.layers().iter().enumerate() {
-                    source_row(ui, stage, state, index, layer, actions);
-                }
-            });
-        // The tools for the chosen source.
-        ui.add_space(4.0);
-        ui.separator();
-        ui.horizontal(|ui| {
-            let selected = state.selected.filter(|&index| index < count);
-            let has = selected.is_some();
-            let index = selected.unwrap_or(0);
-            if widgets::icon_button(ui, "▲", tr("Subir (más adelante)", "Up (more to the front)"), has && index > 0)
-                .clicked()
-            {
-                actions.push(Action::MoveLayer(index, true));
+        // Every row as wide as the list, measured once.
+        let width = ui.available_width();
+        egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
+            for (index, layer) in stage.layers().iter().enumerate() {
+                source_row(ui, width, stage, state, index, layer, actions);
             }
-            if widgets::icon_button(
-                ui,
-                "▼",
-                tr("Bajar (más atrás)", "Down (more to the back)"),
-                has && index + 1 < count,
-            )
-            .clicked()
-            {
-                actions.push(Action::MoveLayer(index, false));
-            }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if widgets::icon_button(ui, "✕", tr("Quitar la fuente elegida", "Remove the chosen source"), has)
-                    .clicked()
-                {
-                    actions.push(Action::RemoveLayer(index));
-                }
-            });
         });
     });
 }
 
+/// The row of a source: its name, its padlock and its H and V, at fixed places.
 fn source_row(
     ui: &mut Ui,
+    width: f32,
     stage: &Stage,
     state: &mut PanelState,
     index: usize,
@@ -306,56 +291,58 @@ fn source_row(
 ) {
     let selected = state.selected == Some(index);
     let works = stage.layer_works(index);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        let text_color = if !works {
-            theme::ERROR
-        } else if !layer.visible_h && !layer.visible_v {
-            theme::TEXTO_SECUNDARIO
+    let (row, _) = ui.allocate_exact_size(egui::vec2(width, 30.0), egui::Sense::hover());
+    // From the right: V, H and the padlock.
+    let chip = egui::vec2(24.0, 20.0);
+    let v_rect = egui::Rect::from_center_size(egui::pos2(row.right() - chip.x / 2.0, row.center().y), chip);
+    let h_rect = v_rect.translate(egui::vec2(-(chip.x + 4.0), 0.0));
+    let lock_rect =
+        egui::Rect::from_center_size(egui::pos2(h_rect.left() - 4.0 - 14.0, row.center().y), egui::vec2(28.0, 28.0));
+    let name_rect = egui::Rect::from_min_max(row.min, egui::pos2(lock_rect.left() - 4.0, row.max.y));
+
+    let text_color = if !works {
+        theme::ERROR
+    } else if !layer.visible_h && !layer.visible_v {
+        theme::TEXTO_SECUNDARIO
+    } else {
+        theme::TEXTO
+    };
+    let label = format!("{}  {}", kind_symbol(layer.kind), layer.name);
+    let mut name_ui = ui.new_child(egui::UiBuilder::new().max_rect(name_rect));
+    if row_button(&mut name_ui, selected, &label, text_color).clicked() {
+        state.select(if selected { None } else { Some(index) });
+    }
+
+    let lock = if layer.locked { "🔒" } else { "🔓" };
+    let lock_hint = if layer.locked {
+        tr("Bloqueada: pulsa para soltarla", "Locked: click to unlock")
+    } else {
+        tr("Bloquear para no moverla sin querer", "Lock so it is not moved by mistake")
+    };
+    let mut lock_ui = ui.new_child(egui::UiBuilder::new().max_rect(lock_rect));
+    if widgets::icon_button(&mut lock_ui, lock, lock_hint, true).clicked() {
+        actions.push(Action::Lock(index, !layer.locked));
+    }
+    for (canvas, rect) in [(Canvas::Horizontal, h_rect), (Canvas::Vertical, v_rect)] {
+        let on = layer.visible(canvas);
+        let hint = if on {
+            trf(
+                "Se ve en el lienzo {}: pulsa para ocultarla",
+                "Shown on the {} canvas: click to hide",
+                &[&canvas.name().to_lowercase()],
+            )
         } else {
-            theme::TEXTO
+            trf(
+                "Oculta en el lienzo {}: pulsa para mostrarla",
+                "Hidden on the {} canvas: click to show",
+                &[&canvas.name().to_lowercase()],
+            )
         };
-        // The name takes what is left after the lock and the two chips.
-        let name_width = (ui.available_width() - 3.0 * 28.0).max(60.0);
-        let mut row = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(egui::Rect::from_min_size(ui.cursor().min, egui::vec2(name_width, 30.0)))
-                .layout(Layout::left_to_right(Align::Center)),
-        );
-        let label = format!("{}  {}", kind_symbol(layer.kind), layer.name);
-        if row_button(&mut row, selected, &label, text_color).clicked() {
-            state.select(if selected { None } else { Some(index) });
+        let mut chip_ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+        if widgets::chip(&mut chip_ui, canvas.letter(), on, &hint).clicked() {
+            actions.push(Action::Visible(index, canvas, !on));
         }
-        ui.allocate_space(egui::vec2(name_width, 30.0));
-        let lock = if layer.locked { "🔒" } else { "🔓" };
-        let lock_hint = if layer.locked {
-            tr("Bloqueada: pulsa para soltarla", "Locked: click to unlock")
-        } else {
-            tr("Bloquear para no moverla sin querer", "Lock so it is not moved by mistake")
-        };
-        if widgets::icon_button(ui, lock, lock_hint, true).clicked() {
-            actions.push(Action::Lock(index, !layer.locked));
-        }
-        for canvas in Canvas::BOTH {
-            let on = layer.visible(canvas);
-            let hint = if on {
-                trf(
-                    "Se ve en el lienzo {}: pulsa para ocultarla",
-                    "Shown on the {} canvas: click to hide",
-                    &[&canvas.name().to_lowercase()],
-                )
-            } else {
-                trf(
-                    "Oculta en el lienzo {}: pulsa para mostrarla",
-                    "Hidden on the {} canvas: click to show",
-                    &[&canvas.name().to_lowercase()],
-                )
-            };
-            if widgets::chip(ui, canvas.letter(), on, &hint).clicked() {
-                actions.push(Action::Visible(index, canvas, !on));
-            }
-        }
-    });
+    }
 }
 
 /// A symbol for each kind of source, before its name.
@@ -482,6 +469,14 @@ fn source_details(
     }
 
     ui.add_space(10.0);
+    ui.label(small(
+        tr(
+            "Muévela arrastrándola en la vista previa; sus esquinas cambian el tamaño.",
+            "Move it by dragging it on the preview; its corners change the size.",
+        ),
+        theme::TEXTO_SECUNDARIO,
+    ));
+    ui.add_space(4.0);
     placement(ui, layer, index, state, actions);
 }
 
