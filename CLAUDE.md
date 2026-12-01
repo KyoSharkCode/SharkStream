@@ -49,6 +49,10 @@ El plan por etapas y su estado están en `README.md`.
 
 - Solo `motor/puente/puente.c` incluye las cabeceras de libobs; Rust llama a sus funciones
   `ss_…` (declaradas en `src/engine.rs`). Lo nuevo del motor se añade ahí.
+- El puente solo se enlaza con `obs.lib`: puede usar lo que exporta libobs y lo que es
+  `static inline` en sus cabeceras (`os_atomic_…`), pero no `pthread_…` (está en
+  `w32-pthreads.dll`, que no se enlaza). Aquí la sintaxis se comprueba con
+  `x86_64-w64-mingw32-gcc -fsyntax-only`, que no detecta eso: solo lo ve el enlace en GitHub.
 - Los módulos se cargan uno a uno (`obs_open_module` + `obs_init_module`): el cargador de
   OBS 33 (`obs_load_core_modules`) se detiene en el primero que falte de su lista completa,
   y `obs_load_all_modules` ya no hace nada. La lista está en `puente.c` y debe coincidir

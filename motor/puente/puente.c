@@ -1020,17 +1020,20 @@ void ss_engine_stop(void)
  * A preview is a display of the engine drawing one canvas on a window of the
  * application, plus the box of the chosen source, which the application
  * updates while it is moved (from its thread) and the engine draws (from its
- * own). */
+ * own). The box is kept in atomic values, like the sound peaks: at worst one
+ * frame mixes an old corner with a new one. */
+
+#define SS_BOX_SHOWN 1
+#define SS_BOX_HANDLES 2
 
 struct preview {
 	obs_display_t *display;
 	int canvas;
-	pthread_mutex_t mutex;
-	/* The box of the chosen source, in pixels of the canvas, and whether it
-	 * shows (and its handles: not on a locked source). */
-	bool has_box;
-	bool handles;
-	float box[4];
+	/* SS_BOX_SHOWN and SS_BOX_HANDLES (not on a locked source). */
+	volatile long box_flags;
+	/* The box of the chosen source, in pixels of the canvas: the bits of four
+	 * floats. */
+	volatile long box[4];
 };
 
 /* Fills a rectangle in pixels of the canvas with the current solid colour. */
@@ -1100,11 +1103,12 @@ static void draw_preview(void *param, uint32_t cx, uint32_t cy)
 	else
 		obs_render_main_texture_src_color_only();
 
-	pthread_mutex_lock(&preview->mutex);
-	bool has_box = preview->has_box;
-	bool handles = preview->handles;
-	float box[4] = {preview->box[0], preview->box[1], preview->box[2], preview->box[3]};
-	pthread_mutex_unlock(&preview->mutex);
+	long flags = os_atomic_load_long(&preview->box_flags);
+	bool has_box = (flags & SS_BOX_SHOWN) != 0;
+	bool handles = (flags & SS_BOX_HANDLES) != 0;
+	float box[4];
+	for (int i = 0; i < 4; i++)
+		box[i] = load_peak(&preview->box[i]);
 	if (has_box && scale > 0.0f)
 		draw_box(box, handles, 1.0f / scale);
 
@@ -1125,10 +1129,8 @@ void *ss_preview_create(void *hwnd, uint32_t cx, uint32_t cy, uint32_t backgroun
 
 	struct preview *preview = bzalloc(sizeof(*preview));
 	preview->canvas = canvas;
-	pthread_mutex_init(&preview->mutex, NULL);
 	preview->display = obs_display_create(&data, background);
 	if (!preview->display) {
-		pthread_mutex_destroy(&preview->mutex);
 		bfree(preview);
 		return NULL;
 	}
@@ -1147,14 +1149,11 @@ void ss_preview_resize(void *handle, uint32_t cx, uint32_t cy)
 void ss_preview_set_box(void *handle, bool show, bool handles, float x0, float y0, float x1, float y1)
 {
 	struct preview *preview = handle;
-	pthread_mutex_lock(&preview->mutex);
-	preview->has_box = show;
-	preview->handles = handles;
-	preview->box[0] = x0;
-	preview->box[1] = y0;
-	preview->box[2] = x1;
-	preview->box[3] = y1;
-	pthread_mutex_unlock(&preview->mutex);
+	store_peak(&preview->box[0], x0);
+	store_peak(&preview->box[1], y0);
+	store_peak(&preview->box[2], x1);
+	store_peak(&preview->box[3], y1);
+	os_atomic_set_long(&preview->box_flags, (show ? SS_BOX_SHOWN : 0) | (handles ? SS_BOX_HANDLES : 0));
 }
 
 void ss_preview_destroy(void *handle)
@@ -1162,6 +1161,5 @@ void ss_preview_destroy(void *handle)
 	struct preview *preview = handle;
 	obs_display_remove_draw_callback(preview->display, draw_preview, preview);
 	obs_display_destroy(preview->display);
-	pthread_mutex_destroy(&preview->mutex);
 	bfree(preview);
 }
