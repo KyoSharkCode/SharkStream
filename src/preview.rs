@@ -15,6 +15,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::engine::{ss_preview_create, ss_preview_destroy, ss_preview_resize};
 use sharkstream::log;
+use sharkstream::scenes::Canvas;
 
 /// A rectangle of the window, in physical pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,6 +29,7 @@ pub struct Area {
 pub struct Preview {
     window: HWND,
     display: *mut c_void,
+    canvas: Canvas,
     area: Area,
     visible: bool,
 }
@@ -48,10 +50,10 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM
 }
 
 impl Preview {
-    /// Creates the preview inside `parent` (the window of the application), at
-    /// `area`. `background` is 0xAABBGGRR. The engine must be running, and must
-    /// outlive the preview.
-    pub fn new(parent: HWND, area: Area, background: u32) -> Option<Preview> {
+    /// Creates the preview of `canvas` inside `parent` (the window of the
+    /// application), at `area`. `background` is 0xAABBGGRR. The engine must be
+    /// running, and must outlive the preview.
+    pub fn new(parent: HWND, area: Area, background: u32, canvas: Canvas) -> Option<Preview> {
         let class = wide("SharkStreamVistaPrevia");
         // SAFETY: plain window calls from the thread that owns `parent`; the
         // texts live during the calls.
@@ -97,15 +99,15 @@ impl Preview {
         }
 
         // SAFETY: `window` is a live window and the engine is running.
-        let display = unsafe { ss_preview_create(window, area.width, area.height, background) };
+        let display = unsafe { ss_preview_create(window, area.width, area.height, background, canvas.index()) };
         if display.is_null() {
             log::error("El motor no pudo crear la vista previa");
             // SAFETY: the window was created above and nothing else uses it.
             unsafe { DestroyWindow(window) };
             return None;
         }
-        log::info(&format!("Vista previa creada ({}x{})", area.width, area.height));
-        Some(Preview { window, display, area, visible: true })
+        log::info(&format!("Vista previa {canvas:?} creada ({}x{})", area.width, area.height));
+        Some(Preview { window, display, canvas, area, visible: true })
     }
 
     /// Moves the preview to `area`.
@@ -146,7 +148,7 @@ impl Drop for Preview {
     fn drop(&mut self) {
         // SAFETY: both were created in `new` and are not used after this.
         unsafe {
-            ss_preview_destroy(self.display);
+            ss_preview_destroy(self.display, self.canvas.index());
             DestroyWindow(self.window);
         }
     }

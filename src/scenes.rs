@@ -1,12 +1,57 @@
-//! The scenes and their layers, as they are saved (`escenas.json` in the data
-//! folder). This is only the description; the engine builds the real scenes
-//! from it.
+//! The scenes and their sources, as they are saved (`escenas.json` in the
+//! data folder). This is only the description; the engine builds the real
+//! scenes from it.
+//!
+//! One scene, two layouts: every scene shows on both canvases (horizontal and
+//! vertical) at once, and each of its sources exists once, with its own
+//! visibility and place on each canvas.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::i18n::tr;
 use crate::{log, paths};
+
+/// The two canvases.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Canvas {
+    Horizontal,
+    Vertical,
+}
+
+impl Canvas {
+    pub const BOTH: [Canvas; 2] = [Canvas::Horizontal, Canvas::Vertical];
+
+    /// The number the engine knows it by.
+    pub fn index(self) -> i32 {
+        match self {
+            Canvas::Horizontal => 0,
+            Canvas::Vertical => 1,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Canvas::Horizontal => tr("Horizontal", "Horizontal"),
+            Canvas::Vertical => tr("Vertical", "Vertical"),
+        }
+    }
+
+    /// One letter, for the buttons of each source.
+    pub fn letter(self) -> &'static str {
+        match self {
+            Canvas::Horizontal => "H",
+            Canvas::Vertical => "V",
+        }
+    }
+
+    pub fn other(self) -> Canvas {
+        match self {
+            Canvas::Horizontal => Canvas::Vertical,
+            Canvas::Vertical => Canvas::Horizontal,
+        }
+    }
+}
 
 /// What a layer shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,44 +97,67 @@ impl Kind {
         }
     }
 
-    /// Whether a new layer fills the canvas (a capture) or starts small (a
-    /// camera, an image).
-    fn default_placement(self) -> Placement {
-        match self {
-            Kind::Camera | Kind::Image => Placement { x: 0.8, y: 0.75, size: 0.35 },
-            _ => Placement::FULL,
+    /// Where a new layer starts: a capture fills the horizontal canvas and the
+    /// top half of the vertical one; a camera or an image starts small.
+    fn default_placement(self, canvas: Canvas) -> Placement {
+        match (self, canvas) {
+            (Kind::Camera | Kind::Image, Canvas::Horizontal) => Placement { x: 0.8, y: 0.75, w: 0.35, h: 0.35 },
+            (Kind::Camera | Kind::Image, Canvas::Vertical) => Placement { x: 0.5, y: 0.78, w: 0.7, h: 0.35 },
+            (_, Canvas::Horizontal) => Placement::FULL,
+            (_, Canvas::Vertical) => Placement { x: 0.5, y: 0.25, w: 1.0, h: 0.5 },
         }
     }
 }
 
-/// Where a layer goes on the canvas: the centre of its box (as a fraction of
-/// the width and height of the canvas) and the size of the box (a fraction of
-/// the canvas). The picture keeps its shape inside the box.
+/// Where a layer goes on its canvas: a box, centred at (`x`, `y`), `w` wide
+/// and `h` high, all of them fractions of the canvas. The picture keeps its
+/// shape inside the box.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(from = "SavedPlacement")]
 pub struct Placement {
     pub x: f32,
     pub y: f32,
-    pub size: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+/// A placement as saved, also the one of the first versions (one `size` for
+/// both sides).
+#[derive(Deserialize)]
+struct SavedPlacement {
+    x: f32,
+    y: f32,
+    #[serde(default)]
+    w: Option<f32>,
+    #[serde(default)]
+    h: Option<f32>,
+    #[serde(default)]
+    size: Option<f32>,
+}
+
+impl From<SavedPlacement> for Placement {
+    fn from(saved: SavedPlacement) -> Placement {
+        let size = saved.size.unwrap_or(1.0);
+        Placement { x: saved.x, y: saved.y, w: saved.w.unwrap_or(size), h: saved.h.unwrap_or(size) }
+    }
 }
 
 impl Placement {
-    pub const FULL: Placement = Placement { x: 0.5, y: 0.5, size: 1.0 };
+    pub const FULL: Placement = Placement { x: 0.5, y: 0.5, w: 1.0, h: 1.0 };
 
     /// The same placement, kept inside sensible values.
     pub fn clamped(self) -> Placement {
-        Placement { x: self.x.clamp(0.0, 1.0), y: self.y.clamp(0.0, 1.0), size: self.size.clamp(0.05, 1.0) }
+        Placement {
+            x: self.x.clamp(-0.5, 1.5),
+            y: self.y.clamp(-0.5, 1.5),
+            w: self.w.clamp(0.02, 2.0),
+            h: self.h.clamp(0.02, 2.0),
+        }
     }
 
-    /// The placement that puts a box of this size at one of the nine spots of
-    /// the canvas: `column` and `row` from 0 (left, top) to 2 (right, bottom).
-    pub fn at_spot(self, column: u8, row: u8) -> Placement {
-        let half = self.size / 2.0;
-        let place = |spot: u8| match spot {
-            0 => half,
-            1 => 0.5,
-            _ => 1.0 - half,
-        };
-        Placement { x: place(column), y: place(row), size: self.size }
+    /// The same box, moved to the centre of the canvas.
+    pub fn centred(self) -> Placement {
+        Placement { x: 0.5, y: 0.5, ..self }
     }
 }
 
@@ -99,13 +167,65 @@ pub struct Layer {
     pub kind: Kind,
     /// The settings of its engine source, as the engine writes them.
     pub settings: Value,
-    pub visible: bool,
-    pub placement: Placement,
+    /// Shown on the horizontal canvas.
+    #[serde(alias = "visible")]
+    pub visible_h: bool,
+    #[serde(alias = "placement")]
+    pub placement_h: Placement,
+    /// Shown on the vertical canvas (not in the scenes saved before it existed).
+    #[serde(default)]
+    pub visible_v: bool,
+    #[serde(default = "full")]
+    pub placement_v: Placement,
+    /// It cannot be moved by mistake.
+    #[serde(default)]
+    pub locked: bool,
+}
+
+fn full() -> Placement {
+    Placement::FULL
 }
 
 impl Layer {
     pub fn new(kind: Kind, name: String) -> Layer {
-        Layer { name, kind, settings: kind.default_settings(), visible: true, placement: kind.default_placement() }
+        Layer {
+            name,
+            kind,
+            settings: kind.default_settings(),
+            visible_h: true,
+            placement_h: kind.default_placement(Canvas::Horizontal),
+            visible_v: true,
+            placement_v: kind.default_placement(Canvas::Vertical),
+            locked: false,
+        }
+    }
+
+    pub fn visible(&self, canvas: Canvas) -> bool {
+        match canvas {
+            Canvas::Horizontal => self.visible_h,
+            Canvas::Vertical => self.visible_v,
+        }
+    }
+
+    pub fn set_visible(&mut self, canvas: Canvas, visible: bool) {
+        match canvas {
+            Canvas::Horizontal => self.visible_h = visible,
+            Canvas::Vertical => self.visible_v = visible,
+        }
+    }
+
+    pub fn placement(&self, canvas: Canvas) -> Placement {
+        match canvas {
+            Canvas::Horizontal => self.placement_h,
+            Canvas::Vertical => self.placement_v,
+        }
+    }
+
+    pub fn set_placement(&mut self, canvas: Canvas, placement: Placement) {
+        match canvas {
+            Canvas::Horizontal => self.placement_h = placement,
+            Canvas::Vertical => self.placement_v = placement,
+        }
     }
 }
 
@@ -198,7 +318,7 @@ mod tests {
         let layer = &collection.scenes[0].layers[0];
         assert_eq!(layer.kind, Kind::Screen);
         assert_eq!(layer.settings["monitor_id"], "monitor-2");
-        assert_eq!(layer.placement, Placement::FULL);
+        assert_eq!(layer.placement_h, Placement::FULL);
     }
 
     #[test]
@@ -215,11 +335,29 @@ mod tests {
     }
 
     #[test]
-    fn spots_keep_the_box_inside_the_canvas() {
-        let small = Placement { x: 0.5, y: 0.5, size: 0.4 };
-        assert_eq!(small.at_spot(0, 0), Placement { x: 0.2, y: 0.2, size: 0.4 });
-        assert_eq!(small.at_spot(2, 1), Placement { x: 0.8, y: 0.5, size: 0.4 });
-        assert_eq!(Placement { x: 2.0, y: -1.0, size: 0.0 }.clamped(), Placement { x: 1.0, y: 0.0, size: 0.05 });
+    fn placements_are_kept_inside_sensible_values() {
+        let wild = Placement { x: 9.0, y: -9.0, w: 0.0, h: 7.0 }.clamped();
+        assert_eq!(wild, Placement { x: 1.5, y: -0.5, w: 0.02, h: 2.0 });
+        assert_eq!(Placement { x: 0.1, y: 0.9, w: 0.3, h: 0.2 }.centred().x, 0.5);
+    }
+
+    #[test]
+    fn scenes_of_the_first_versions_still_load() {
+        let old = r#"{"scenes":[{"name":"Escena","layers":[{"name":"Cámara","kind":"camera","settings":{},
+            "visible":true,"placement":{"x":0.8,"y":0.75,"size":0.35}}]}],"current":0}"#;
+        let layer = &Collection::parse(old).expect("legible").scenes[0].layers[0];
+        assert!(layer.visible_h);
+        assert!(!layer.visible_v);
+        assert_eq!(layer.placement_h, Placement { x: 0.8, y: 0.75, w: 0.35, h: 0.35 });
+        assert_eq!(layer.placement_v, Placement::FULL);
+        assert!(!layer.locked);
+    }
+
+    #[test]
+    fn new_layers_show_on_both_canvases() {
+        let layer = Layer::new(Kind::Game, "Juego".into());
+        assert!(layer.visible(Canvas::Horizontal) && layer.visible(Canvas::Vertical));
+        assert_ne!(layer.placement(Canvas::Horizontal), layer.placement(Canvas::Vertical));
     }
 
     #[test]

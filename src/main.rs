@@ -11,7 +11,7 @@ mod widgets;
 
 use std::process::ExitCode;
 
-use sharkstream::scenes::{Collection, Kind};
+use sharkstream::scenes::{Canvas, Collection, Kind};
 use sharkstream::{i18n, log, paths};
 
 /// Starts the engine without a window, shows the screen, records a few seconds
@@ -33,8 +33,8 @@ fn main() -> ExitCode {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("SharkStream")
             .with_app_id("sharkstream")
-            .with_inner_size([1100.0, 720.0])
-            .with_min_inner_size([640.0, 420.0]),
+            .with_inner_size([1600.0, 900.0])
+            .with_min_inner_size([1280.0, 720.0]),
         ..Default::default()
     };
     let result = eframe::run_native("SharkStream", options, Box::new(|cc| Ok(Box::new(app::SharkStreamApp::new(cc)))));
@@ -77,7 +77,8 @@ fn test_engine() -> ExitCode {
         Some(encoder) => log::info(&format!("PRUEBA DEL MOTOR: codificador {}", encoder.name())),
         None => log::error("PRUEBA DEL MOTOR: sin codificador de video"),
     }
-    let recorded = test_recording(&engine);
+    // Each canvas, one after the other.
+    let recorded = test_recording(&engine, Canvas::Horizontal).and_then(|()| test_recording(&engine, Canvas::Vertical));
     stage.release(&engine);
     drop(engine);
     if let Err(problem) = recorded {
@@ -93,12 +94,13 @@ fn test_engine() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// Records three seconds into the data folder and checks the file is there.
-fn test_recording(engine: &engine::Engine) -> Result<(), String> {
+/// Records three seconds of `canvas` into the data folder and checks the file
+/// is there.
+fn test_recording(engine: &engine::Engine, canvas: Canvas) -> Result<(), String> {
     use std::time::{Duration, Instant};
 
     let folder = paths::data_dir().join("prueba-de-grabacion");
-    let file = engine.start_recording(&folder).map_err(|error| error.message())?;
+    let file = engine.start_recording(&folder, canvas).map_err(|error| format!("{canvas:?}: {}", error.message()))?;
     std::thread::sleep(Duration::from_secs(3));
     engine.stop_recording();
     let waiting = Instant::now();
@@ -111,7 +113,7 @@ fn test_recording(engine: &engine::Engine) -> Result<(), String> {
     engine.recording_end().map_err(|error| error.message())?;
     let size =
         std::fs::metadata(&file).map(|data| data.len()).map_err(|error| format!("{}: {error}", file.display()))?;
-    log::info(&format!("PRUEBA DEL MOTOR: grabación de {size} bytes en {}", file.display()));
+    log::info(&format!("PRUEBA DEL MOTOR: grabación {canvas:?} de {size} bytes en {}", file.display()));
     let _ = std::fs::remove_dir_all(&folder);
     if size == 0 {
         return Err("el archivo quedó vacío".into());

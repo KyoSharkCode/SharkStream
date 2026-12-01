@@ -69,10 +69,59 @@ pub fn text_button(ui: &mut Ui, text: &str, color: Color32) -> Response {
 const METER_YELLOW: f32 = 40.0 / 60.0; // -20 dB
 const METER_RED: f32 = 51.0 / 60.0; // -9 dB
 
-/// A sound level meter: `level` from 0 (silence) to 1 (the loudest). Grey when
-/// the sound is muted.
-pub fn meter(ui: &mut Ui, width: f32, level: f32, muted: bool) -> Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 8.0), Sense::hover());
+/// A small square button with a symbol (+, ▲, ▼…) and what it does under the
+/// pointer.
+pub fn icon_button(ui: &mut Ui, symbol: &str, hint: &str, enabled: bool) -> Response {
+    let size = vec2(28.0, 28.0);
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+    if ui.is_rect_visible(rect) {
+        let hovered = enabled && response.hovered();
+        if hovered {
+            ui.painter().rect_filled(rect, theme::RADIO, theme::PANEL_ELEVADO);
+        }
+        let color = if !enabled {
+            theme::TEXTO_SECUNDARIO.gamma_multiply(0.4)
+        } else if hovered {
+            theme::TEXTO
+        } else {
+            theme::TEXTO_SECUNDARIO
+        };
+        ui.painter().text(
+            rect.center(),
+            eframe::egui::Align2::CENTER_CENTER,
+            symbol,
+            theme::body(theme::TAM_TEXTO + 1.0),
+            color,
+        );
+    }
+    let response = response.on_hover_text(hint);
+    if enabled {
+        response.on_hover_cursor(CursorIcon::PointingHand)
+    } else {
+        response
+    }
+}
+
+/// A small chip that is on or off (the H and V of each source).
+pub fn chip(ui: &mut Ui, text: &str, on: bool, hint: &str) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(24.0, 20.0), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let (fill, border, color) = if on {
+            (theme::ACENTO.gamma_multiply(0.18), theme::ACENTO, theme::ACENTO)
+        } else {
+            (Color32::TRANSPARENT, theme::BORDE, theme::TEXTO_SECUNDARIO.gamma_multiply(0.7))
+        };
+        ui.painter().rect(rect, 4.0, fill, Stroke::new(1.0, border), StrokeKind::Inside);
+        let font = if on { theme::bold(theme::TAM_TEXTO_PEQUENO) } else { theme::body(theme::TAM_TEXTO_PEQUENO) };
+        ui.painter().text(rect.center(), eframe::egui::Align2::CENTER_CENTER, text, font, color);
+    }
+    response.on_hover_text(hint).on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// A vertical level meter, `level` from 0 (silence) to 1. Grey when muted.
+pub fn vertical_meter(ui: &mut Ui, height: f32, level: f32, muted: bool) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(8.0, height), Sense::hover());
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         painter.rect_filled(rect, 3.0, theme::PANEL_ELEVADO);
@@ -87,9 +136,9 @@ pub fn meter(ui: &mut Ui, width: f32, level: f32, muted: bool) -> Response {
                 break;
             }
             let color = if muted { theme::TEXTO_SECUNDARIO.gamma_multiply(0.5) } else { color };
-            let left = rect.left() + rect.width() * start;
-            let right = rect.left() + rect.width() * level.min(end);
-            let part = eframe::egui::Rect::from_min_max(pos2(left, rect.top()), pos2(right, rect.bottom()));
+            let bottom = rect.bottom() - rect.height() * start;
+            let top = rect.bottom() - rect.height() * level.min(end);
+            let part = eframe::egui::Rect::from_min_max(pos2(rect.left(), top), pos2(rect.right(), bottom));
             painter.rect_filled(part, 2.0, color);
         }
     }

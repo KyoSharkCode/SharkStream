@@ -134,6 +134,10 @@ static int load_modules(const char *base_dir)
  * `data` (with forward slashes); the working directory must be `bin/64bit`,
  * because libobs looks for its own data relative to it. With SS_VIDEO_FAILED,
  * `detail` receives the code of obs_reset_video. */
+static bool make_vertical_canvas(uint32_t width, uint32_t height);
+
+/* Starts the engine: the horizontal canvas is `width` x `height`, the vertical
+ * one the other way round. */
 int ss_engine_start(const char *locale, const char *config_dir, const char *base_dir, uint32_t width, uint32_t height,
 		    uint32_t fps, int *detail)
 {
@@ -176,6 +180,10 @@ int ss_engine_start(const char *locale, const char *config_dir, const char *base
 	if (!has_input_type("monitor_capture"))
 		return SS_MODULES_FAILED;
 
+	if (!make_vertical_canvas(height, width)) {
+		blog(LOG_ERROR, "[sharkstream] the vertical canvas could not be made");
+		return SS_VIDEO_FAILED;
+	}
 	return SS_OK;
 }
 
@@ -222,73 +230,129 @@ void ss_list(int kind, ss_item_fn fn, void *param)
 	list_options(audio_source(kind), "device_id", fn, param);
 }
 
-/* ---- Scenes and layers ----
+/* ---- Canvases ----
+ *
+ * Two canvases: the horizontal one (SS_CANVAS_HORIZONTAL, the main canvas of
+ * the engine, the one with the sound) and the vertical one (SS_CANVAS_VERTICAL,
+ * 1080 x 1920, made here). */
+
+#define SS_CANVAS_HORIZONTAL 0
+#define SS_CANVAS_VERTICAL 1
+
+static obs_canvas_t *vertical;
+
+static bool make_vertical_canvas(uint32_t width, uint32_t height)
+{
+	struct obs_video_info video;
+	if (!obs_get_video_info(&video))
+		return false;
+	video.base_width = width;
+	video.base_height = height;
+	video.output_width = width;
+	video.output_height = height;
+	/* Its sources become active when shown, and it keeps its scenes; the sound
+	 * is mixed only once, by the horizontal canvas. */
+	vertical = obs_canvas_create_private("Vertical", &video, ACTIVATE | SCENE_REF);
+	return vertical != NULL;
+}
+
+/* The canvas, as a new reference (give it back with obs_canvas_release). */
+static obs_canvas_t *canvas_ref(int canvas)
+{
+	return canvas == SS_CANVAS_VERTICAL ? obs_canvas_get_ref(vertical) : obs_get_main_canvas();
+}
+
+static bool canvas_video_info(int canvas, struct obs_video_info *video)
+{
+	if (canvas == SS_CANVAS_VERTICAL)
+		return vertical && obs_canvas_get_video_info(vertical, video);
+	return obs_get_video_info(video);
+}
+
+static video_t *canvas_video(int canvas)
+{
+	return canvas == SS_CANVAS_VERTICAL ? (vertical ? obs_canvas_get_video(vertical) : NULL) : obs_get_video();
+}
+
+/* ---- Scenes, sources and layers ----
  *
  * The application keeps the description of the scenes and builds them here.
- * A scene is handed out as its obs_scene_t and a layer as its obs_sceneitem_t,
- * with a reference of the application on each one, given back with
- * ss_layer_release and ss_scene_destroy. The sources of the layers are
- * private, so their names do not need to be unique; the scenes are on the main
- * canvas, which renames a repeated name (only inside the engine). */
+ * Each scene of the application is two scenes of the engine, one per canvas;
+ * each of its sources is ONE source of the engine, put in both (two layers, one
+ * per canvas, each with its own place and visibility). Scenes, sources and
+ * layers are handed out with a reference of the application on each one, given
+ * back with ss_scene_destroy, ss_source_release and ss_layer_release. The
+ * sources are private, so their names need not be unique; the scenes are on
+ * their canvas, which renames a repeated name (only inside the engine). */
 
 /* Whether the engine has the source type `type` (its module loaded). */
 bool ss_type_exists(const char *type)
 {
-	const char *id;
-
-	for (size_t i = 0; obs_enum_input_types(i, &id); i++) {
-		if (strcmp(id, type) == 0)
-			return true;
-	}
-	return false;
+	return has_input_type(type);
 }
 
-/* Scenes belong to the main canvas (the one the outputs use). */
-void *ss_scene_create(const char *name)
+void *ss_scene_create(int canvas, const char *name)
 {
-	obs_canvas_t *canvas = obs_get_main_canvas();
-	obs_scene_t *scene = obs_canvas_scene_create(canvas, name);
-	obs_canvas_release(canvas);
+	obs_canvas_t *owner = canvas_ref(canvas);
+	if (!owner)
+		return NULL;
+	obs_scene_t *scene = obs_canvas_scene_create(owner, name);
+	obs_canvas_release(owner);
 	return scene;
 }
 
-/* Puts the scene on the canvas: it is what the preview, the recordings and
- * the stream show. */
-void ss_scene_show(void *scene)
+static obs_source_t *shown_scene(int canvas)
 {
-	obs_set_output_source(0, scene ? obs_scene_get_source(scene) : NULL);
+	if (canvas == SS_CANVAS_VERTICAL)
+		return vertical ? obs_canvas_get_channel(vertical, 0) : NULL;
+	return obs_get_output_source(0);
 }
 
-/* Gives the scene back, with what is left in it (its layers must have been
- * released). */
-void ss_scene_destroy(void *scene)
+/* Puts the scene on its canvas: what its preview, recordings and streams show. */
+void ss_scene_show(int canvas, void *scene)
+{
+	obs_source_t *source = scene ? obs_scene_get_source(scene) : NULL;
+	if (canvas == SS_CANVAS_VERTICAL) {
+		if (vertical)
+			obs_canvas_set_channel(vertical, 0, source);
+	} else {
+		obs_set_output_source(0, source);
+	}
+}
+
+/* Gives the scene back (its layers must have been released). */
+void ss_scene_destroy(int canvas, void *scene)
 {
 	obs_source_t *source = obs_scene_get_source(scene);
-	obs_source_t *shown = obs_get_output_source(0);
+	obs_source_t *shown = shown_scene(canvas);
 	if (shown == source)
-		obs_set_output_source(0, NULL);
+		ss_scene_show(canvas, NULL);
 	obs_source_release(shown);
 	obs_source_remove(source);
 	obs_scene_release(scene);
 }
 
-/* Adds a layer on top of the scene: a new source of type `type` with the
- * settings `settings_json` (a JSON object; NULL or empty, the defaults).
- * Returns the layer, or NULL if the source could not be created. */
-void *ss_layer_add(void *scene, const char *type, const char *name, const char *settings_json)
+/* A new source of type `type`, with the settings `settings_json` (a JSON
+ * object; NULL or empty, the defaults). NULL if it could not be made. */
+void *ss_source_create(const char *type, const char *name, const char *settings_json)
 {
 	obs_data_t *settings = settings_json && settings_json[0] ? obs_data_create_from_json(settings_json) : NULL;
 	obs_source_t *source = obs_source_create_private(type, name, settings);
 	obs_data_release(settings);
-	if (!source)
-		return NULL;
+	return source;
+}
 
-	obs_sceneitem_t *item = obs_scene_add(scene, source);
-	/* The scene keeps the source alive. */
+void ss_source_release(void *source)
+{
 	obs_source_release(source);
-	if (!item)
-		return NULL;
-	obs_sceneitem_addref(item);
+}
+
+/* Puts the source on top of the scene: a new layer, or NULL. */
+void *ss_layer_add(void *scene, void *source)
+{
+	obs_sceneitem_t *item = obs_scene_add(scene, source);
+	if (item)
+		obs_sceneitem_addref(item);
 	return item;
 }
 
@@ -316,16 +380,16 @@ void ss_layer_set_order(void *item, int position)
 	obs_sceneitem_set_order_position(item, position);
 }
 
-/* Puts the picture inside a box centred at (`x`, `y`) of `size` times the
- * canvas, keeping its shape. `x`, `y` and `size` are fractions of the canvas. */
-void ss_layer_place(void *item, float x, float y, float size)
+/* Puts the picture inside a box centred at (`x`, `y`), `width` by `height`,
+ * keeping its shape. All of them are fractions of the canvas. */
+void ss_layer_place(void *item, int canvas, float x, float y, float width, float height)
 {
 	struct obs_video_info video;
-	if (!obs_get_video_info(&video))
+	if (!canvas_video_info(canvas, &video))
 		return;
 
 	struct vec2 bounds, position;
-	vec2_set(&bounds, (float)video.base_width * size, (float)video.base_height * size);
+	vec2_set(&bounds, (float)video.base_width * width, (float)video.base_height * height);
 	vec2_set(&position, (float)video.base_width * x, (float)video.base_height * y);
 
 	obs_sceneitem_defer_update_begin(item);
@@ -337,31 +401,26 @@ void ss_layer_place(void *item, float x, float y, float size)
 	obs_sceneitem_defer_update_end(item);
 }
 
-static void update_layer(void *item, obs_data_t *settings)
-{
-	obs_source_update(obs_sceneitem_get_source(item), settings);
-}
-
-void ss_layer_set_string(void *item, const char *key, const char *value)
+void ss_source_set_string(void *source, const char *key, const char *value)
 {
 	obs_data_t *settings = obs_data_create();
 	obs_data_set_string(settings, key, value);
-	update_layer(item, settings);
+	obs_source_update(source, settings);
 	obs_data_release(settings);
 }
 
-void ss_layer_set_bool(void *item, const char *key, bool value)
+void ss_source_set_bool(void *source, const char *key, bool value)
 {
 	obs_data_t *settings = obs_data_create();
 	obs_data_set_bool(settings, key, value);
-	update_layer(item, settings);
+	obs_source_update(source, settings);
 	obs_data_release(settings);
 }
 
-/* The settings of the source of the layer, as JSON. Give it back with ss_free. */
-char *ss_layer_settings(void *item)
+/* The settings of the source, as JSON. Give it back with ss_free. */
+char *ss_source_settings(void *source)
 {
-	obs_data_t *settings = obs_source_get_settings(obs_sceneitem_get_source(item));
+	obs_data_t *settings = obs_source_get_settings(source);
 	char *json = bstrdup(obs_data_get_json(settings));
 	obs_data_release(settings);
 	return json;
@@ -372,18 +431,34 @@ void ss_free(void *memory)
 	bfree(memory);
 }
 
-/* The options the source of the layer offers for its setting `setting`. */
-void ss_layer_options(void *item, const char *setting, ss_item_fn fn, void *param)
+/* The options the source offers for its setting `setting`. */
+void ss_source_options(void *source, const char *setting, ss_item_fn fn, void *param)
 {
-	list_options(obs_sceneitem_get_source(item), setting, fn, param);
+	list_options(source, setting, fn, param);
 }
 
-/* The size of the picture of the layer (0 while it has none). */
-void ss_layer_size(void *item, uint32_t *width, uint32_t *height)
+/* The size of the picture of the source (0 while it has none). */
+void ss_source_size(void *source, uint32_t *width, uint32_t *height)
 {
-	obs_source_t *source = obs_sceneitem_get_source(item);
 	*width = obs_source_get_width(source);
 	*height = obs_source_get_height(source);
+}
+
+/* ---- Performance ---- */
+
+static os_cpu_usage_info_t *cpu_usage;
+
+/* How the engine is doing: the share of processor SharkStream uses (0-100),
+ * the frames per second it composes, and the frames it could not compose in
+ * time out of the total. */
+void ss_performance(double *cpu, double *fps, uint32_t *lagged, uint32_t *total)
+{
+	if (!cpu_usage)
+		cpu_usage = os_cpu_usage_info_start();
+	*cpu = cpu_usage ? os_cpu_usage_info_query(cpu_usage) : 0.0;
+	*fps = obs_get_active_fps();
+	*lagged = obs_get_lagged_frames();
+	*total = obs_get_total_frames();
 }
 
 /* ---- Sound ---- */
@@ -493,6 +568,14 @@ bool ss_audio_muted(int which)
 {
 	obs_source_t *source = audio_source(which);
 	return source ? obs_source_muted(source) : false;
+}
+
+/* The volume of a sound, as a factor (0 silence, 1 as it comes). */
+void ss_audio_set_volume(int which, float volume)
+{
+	obs_source_t *source = audio_source(which);
+	if (source)
+		obs_source_set_volume(source, volume);
 }
 
 /* The loudest peak of the last moment, in dB (-inf in silence, 0 at most). */
@@ -649,9 +732,9 @@ static void release_recording(void)
 	video_encoder_id = NULL;
 }
 
-/* Starts recording into the folder `folder` (forward slashes, already created).
- * The path of the new file is written to `path`. */
-int ss_recording_start(const char *folder, char *path, size_t path_size)
+/* Starts recording the canvas `canvas` into the folder `folder` (forward
+ * slashes, already created). The path of the new file is written to `path`. */
+int ss_recording_start(const char *folder, int canvas, char *path, size_t path_size)
 {
 	if (path && path_size)
 		path[0] = '\0';
@@ -661,6 +744,11 @@ int ss_recording_start(const char *folder, char *path, size_t path_size)
 		return SS_RECORDING_NO_OUTPUT;
 	if (obs_output_active(recording))
 		return SS_OK;
+	video_t *video = canvas_video(canvas);
+	if (!video)
+		return SS_RECORDING_NO_OUTPUT;
+	/* The encoder takes the picture of the chosen canvas (it is not running). */
+	obs_encoder_set_video(recording_video, video);
 
 	char *name = os_generate_formatted_filename("mp4", true, "SharkStream %CCYY-%MM-%DD %hh-%mm-%ss");
 	char file[1024];
@@ -910,6 +998,16 @@ void ss_engine_stop(void)
 	stop_audio();
 	/* The scenes were given back by the application already. */
 	obs_set_output_source(0, NULL);
+	if (vertical) {
+		obs_canvas_set_channel(vertical, 0, NULL);
+		obs_canvas_remove(vertical);
+		obs_canvas_release(vertical);
+		vertical = NULL;
+	}
+	if (cpu_usage) {
+		os_cpu_usage_info_destroy(cpu_usage);
+		cpu_usage = NULL;
+	}
 	/* The sources are destroyed by the video and audio threads: they are given
 	 * the time to finish before the engine is shut down. */
 	while (obs_wait_for_destroy_queue()) {
@@ -917,13 +1015,14 @@ void ss_engine_stop(void)
 	obs_shutdown();
 }
 
-/* Draws the canvas inside the preview, as large as it fits and centred. */
+/* Draws a canvas inside its preview, as large as it fits and centred. `param`
+ * is the canvas (SS_CANVAS_…). */
 static void draw_preview(void *param, uint32_t cx, uint32_t cy)
 {
+	int canvas = (int)(intptr_t)param;
 	struct obs_video_info video;
 
-	(void)param;
-	if (!obs_get_video_info(&video) || !video.base_width || !video.base_height || !cx || !cy)
+	if (!canvas_video_info(canvas, &video) || !video.base_width || !video.base_height || !cx || !cy)
 		return;
 
 	float scale_x = (float)cx / (float)video.base_width;
@@ -938,14 +1037,17 @@ static void draw_preview(void *param, uint32_t cx, uint32_t cy)
 	gs_projection_push();
 	gs_ortho(0.0f, (float)video.base_width, 0.0f, (float)video.base_height, -100.0f, 100.0f);
 	gs_set_viewport(x, y, width, height);
-	obs_render_main_texture_src_color_only();
+	if (canvas == SS_CANVAS_VERTICAL)
+		obs_render_canvas_texture_src_color_only(vertical);
+	else
+		obs_render_main_texture_src_color_only();
 	gs_projection_pop();
 	gs_viewport_pop();
 }
 
-/* A preview that the engine draws on the window `hwnd`. `background` is
- * 0xAABBGGRR. Returns NULL if it could not be created. */
-void *ss_preview_create(void *hwnd, uint32_t cx, uint32_t cy, uint32_t background)
+/* A preview of the canvas `canvas` that the engine draws on the window
+ * `hwnd`. `background` is 0xAABBGGRR. Returns NULL if it could not be created. */
+void *ss_preview_create(void *hwnd, uint32_t cx, uint32_t cy, uint32_t background, int canvas)
 {
 	struct gs_init_data data = {0};
 	data.window.hwnd = hwnd;
@@ -958,7 +1060,7 @@ void *ss_preview_create(void *hwnd, uint32_t cx, uint32_t cy, uint32_t backgroun
 	if (!display)
 		return NULL;
 
-	obs_display_add_draw_callback(display, draw_preview, NULL);
+	obs_display_add_draw_callback(display, draw_preview, (void *)(intptr_t)canvas);
 	return display;
 }
 
@@ -967,8 +1069,8 @@ void ss_preview_resize(void *preview, uint32_t cx, uint32_t cy)
 	obs_display_resize(preview, cx, cy);
 }
 
-void ss_preview_destroy(void *preview)
+void ss_preview_destroy(void *preview, int canvas)
 {
-	obs_display_remove_draw_callback(preview, draw_preview, NULL);
+	obs_display_remove_draw_callback(preview, draw_preview, (void *)(intptr_t)canvas);
 	obs_display_destroy(preview);
 }

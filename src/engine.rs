@@ -5,6 +5,7 @@
 
 use sharkstream::i18n::{tr, trf};
 use sharkstream::log;
+use sharkstream::scenes::{Canvas, Placement};
 
 /// The canvas of this first version: Full HD at 60 frames per second.
 pub const WIDTH: u32 = 1920;
@@ -76,6 +77,23 @@ pub struct SceneHandle(*mut std::ffi::c_void);
 /// [`Engine::remove_layer`] or [`Engine::release_layer`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LayerHandle(*mut std::ffi::c_void);
+
+/// A source of the engine, shared by its layers in both canvases. Given back
+/// with [`Engine::release_source`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SourceHandle(*mut std::ffi::c_void);
+
+/// How the engine is doing.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Performance {
+    /// The share of the processor SharkStream uses, in percent.
+    pub cpu: f64,
+    /// Frames composed per second.
+    pub fps: f64,
+    /// Frames the engine could not compose in time, and all of them.
+    pub lagged: u32,
+    pub total: u32,
+}
 
 /// The two sounds every recording and stream carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -304,25 +322,23 @@ mod bridge {
         ) -> c_int;
         pub fn ss_engine_version() -> *const c_char;
         pub fn ss_type_exists(kind: *const c_char) -> bool;
-        pub fn ss_scene_create(name: *const c_char) -> *mut c_void;
-        pub fn ss_scene_show(scene: *mut c_void);
-        pub fn ss_scene_destroy(scene: *mut c_void);
-        pub fn ss_layer_add(
-            scene: *mut c_void,
-            kind: *const c_char,
-            name: *const c_char,
-            settings_json: *const c_char,
-        ) -> *mut c_void;
+        pub fn ss_scene_create(canvas: c_int, name: *const c_char) -> *mut c_void;
+        pub fn ss_scene_show(canvas: c_int, scene: *mut c_void);
+        pub fn ss_scene_destroy(canvas: c_int, scene: *mut c_void);
+        pub fn ss_source_create(kind: *const c_char, name: *const c_char, settings_json: *const c_char) -> *mut c_void;
+        pub fn ss_source_release(source: *mut c_void);
+        pub fn ss_layer_add(scene: *mut c_void, source: *mut c_void) -> *mut c_void;
         pub fn ss_layer_remove(layer: *mut c_void);
         pub fn ss_layer_release(layer: *mut c_void);
         pub fn ss_layer_set_visible(layer: *mut c_void, visible: bool);
         pub fn ss_layer_set_order(layer: *mut c_void, position: c_int);
-        pub fn ss_layer_place(layer: *mut c_void, x: f32, y: f32, size: f32);
-        pub fn ss_layer_set_string(layer: *mut c_void, key: *const c_char, value: *const c_char);
-        pub fn ss_layer_set_bool(layer: *mut c_void, key: *const c_char, value: bool);
-        pub fn ss_layer_settings(layer: *mut c_void) -> *mut c_char;
+        pub fn ss_layer_place(layer: *mut c_void, canvas: c_int, x: f32, y: f32, width: f32, height: f32);
+        pub fn ss_source_set_string(source: *mut c_void, key: *const c_char, value: *const c_char);
+        pub fn ss_source_set_bool(source: *mut c_void, key: *const c_char, value: bool);
+        pub fn ss_source_settings(source: *mut c_void) -> *mut c_char;
         pub fn ss_free(memory: *mut c_void);
-        pub fn ss_layer_options(layer: *mut c_void, setting: *const c_char, item: ItemFn, param: *mut c_void);
+        pub fn ss_source_options(source: *mut c_void, setting: *const c_char, item: ItemFn, param: *mut c_void);
+        pub fn ss_performance(cpu: *mut f64, fps: *mut f64, lagged: *mut u32, total: *mut u32);
         pub fn ss_list(kind: c_int, item: ItemFn, param: *mut c_void);
         pub fn ss_audio_set_device(which: c_int, device_id: *const c_char);
         pub fn ss_stream_start(key: *const c_char, bitrate: c_int) -> c_int;
@@ -333,16 +349,17 @@ mod bridge {
         pub fn ss_engine_stop();
         pub fn ss_audio_start(desktop_id: *const c_char, microphone_id: *const c_char) -> c_int;
         pub fn ss_audio_set_muted(which: c_int, muted: bool);
+        pub fn ss_audio_set_volume(which: c_int, volume: f32);
         pub fn ss_audio_muted(which: c_int) -> bool;
         pub fn ss_audio_peak(which: c_int) -> f32;
         pub fn ss_video_encoder() -> *const c_char;
-        pub fn ss_recording_start(folder: *const c_char, path: *mut c_char, path_size: usize) -> c_int;
+        pub fn ss_recording_start(folder: *const c_char, canvas: c_int, path: *mut c_char, path_size: usize) -> c_int;
         pub fn ss_recording_stop();
         pub fn ss_recording_active() -> bool;
         pub fn ss_recording_result(error: *mut *const c_char) -> c_int;
-        pub fn ss_preview_create(hwnd: *mut c_void, cx: u32, cy: u32, background: u32) -> *mut c_void;
+        pub fn ss_preview_create(hwnd: *mut c_void, cx: u32, cy: u32, background: u32, canvas: c_int) -> *mut c_void;
         pub fn ss_preview_resize(preview: *mut c_void, cx: u32, cy: u32);
-        pub fn ss_preview_destroy(preview: *mut c_void);
+        pub fn ss_preview_destroy(preview: *mut c_void, canvas: c_int);
     }
 }
 
@@ -427,8 +444,8 @@ impl Engine {
     }
 }
 
-// The scenes and their layers. The handles come from the engine running in
-// `self` and are only used while it runs.
+// The scenes, their sources and their layers. The handles come from the
+// engine running in `self` and are only used while it runs.
 #[cfg(windows)]
 impl Engine {
     /// Whether the engine can make sources of type `kind`.
@@ -438,36 +455,43 @@ impl Engine {
         unsafe { bridge::ss_type_exists(kind.as_ptr()) }
     }
 
-    pub fn create_scene(&self, name: &str) -> Option<SceneHandle> {
+    pub fn create_scene(&self, canvas: Canvas, name: &str) -> Option<SceneHandle> {
         let name = text(name);
         // SAFETY: the engine is running; the text lives during the call.
-        let scene = unsafe { bridge::ss_scene_create(name.as_ptr()) };
+        let scene = unsafe { bridge::ss_scene_create(canvas.index(), name.as_ptr()) };
         (!scene.is_null()).then_some(SceneHandle(scene))
     }
 
-    /// Puts `scene` on the canvas (nothing, with `None`).
-    pub fn show_scene(&self, scene: Option<SceneHandle>) {
-        // SAFETY: a scene of this engine, or null.
-        unsafe { bridge::ss_scene_show(scene.map_or(std::ptr::null_mut(), |scene| scene.0)) };
+    /// Puts `scene` on its canvas (nothing, with `None`).
+    pub fn show_scene(&self, canvas: Canvas, scene: Option<SceneHandle>) {
+        // SAFETY: a scene of this engine and canvas, or null.
+        unsafe { bridge::ss_scene_show(canvas.index(), scene.map_or(std::ptr::null_mut(), |scene| scene.0)) };
     }
 
     /// Gives the scene back; its layers must have been released.
-    pub fn destroy_scene(&self, scene: SceneHandle) {
-        // SAFETY: a scene of this engine, not used again.
-        unsafe { bridge::ss_scene_destroy(scene.0) };
+    pub fn destroy_scene(&self, canvas: Canvas, scene: SceneHandle) {
+        // SAFETY: a scene of this engine and canvas, not used again.
+        unsafe { bridge::ss_scene_destroy(canvas.index(), scene.0) };
     }
 
-    /// Adds a layer on top of `scene`, with a new source of type `kind`.
-    pub fn add_layer(
-        &self,
-        scene: SceneHandle,
-        kind: &str,
-        name: &str,
-        settings: &serde_json::Value,
-    ) -> Option<LayerHandle> {
+    /// A new source of type `kind`.
+    pub fn create_source(&self, kind: &str, name: &str, settings: &serde_json::Value) -> Option<SourceHandle> {
         let (kind, name, settings) = (text(kind), text(name), text(&settings.to_string()));
-        // SAFETY: a scene of this engine; the texts live during the call.
-        let layer = unsafe { bridge::ss_layer_add(scene.0, kind.as_ptr(), name.as_ptr(), settings.as_ptr()) };
+        // SAFETY: the engine is running; the texts live during the call.
+        let source = unsafe { bridge::ss_source_create(kind.as_ptr(), name.as_ptr(), settings.as_ptr()) };
+        (!source.is_null()).then_some(SourceHandle(source))
+    }
+
+    /// Gives the source back (its layers keep it while they are in a scene).
+    pub fn release_source(&self, source: SourceHandle) {
+        // SAFETY: a source of this engine, not used again by the application.
+        unsafe { bridge::ss_source_release(source.0) };
+    }
+
+    /// Puts `source` on top of `scene`.
+    pub fn add_layer(&self, scene: SceneHandle, source: SourceHandle) -> Option<LayerHandle> {
+        // SAFETY: a scene and a source of this engine.
+        let layer = unsafe { bridge::ss_layer_add(scene.0, source.0) };
         (!layer.is_null()).then_some(LayerHandle(layer))
     }
 
@@ -494,28 +518,28 @@ impl Engine {
         unsafe { bridge::ss_layer_set_order(layer.0, position as i32) };
     }
 
-    pub fn place_layer(&self, layer: LayerHandle, placement: sharkstream::scenes::Placement) {
+    pub fn place_layer(&self, layer: LayerHandle, canvas: Canvas, placement: Placement) {
         let placement = placement.clamped();
-        // SAFETY: a layer of this engine.
-        unsafe { bridge::ss_layer_place(layer.0, placement.x, placement.y, placement.size) };
+        // SAFETY: a layer of this engine, in a scene of `canvas`.
+        unsafe { bridge::ss_layer_place(layer.0, canvas.index(), placement.x, placement.y, placement.w, placement.h) };
     }
 
-    pub fn set_layer_text(&self, layer: LayerHandle, key: &str, value: &str) {
+    pub fn set_source_text(&self, source: SourceHandle, key: &str, value: &str) {
         let (key, value) = (text(key), text(value));
-        // SAFETY: a layer of this engine; the texts live during the call.
-        unsafe { bridge::ss_layer_set_string(layer.0, key.as_ptr(), value.as_ptr()) };
+        // SAFETY: a source of this engine; the texts live during the call.
+        unsafe { bridge::ss_source_set_string(source.0, key.as_ptr(), value.as_ptr()) };
     }
 
-    pub fn set_layer_flag(&self, layer: LayerHandle, key: &str, value: bool) {
+    pub fn set_source_flag(&self, source: SourceHandle, key: &str, value: bool) {
         let key = text(key);
-        // SAFETY: a layer of this engine; the text lives during the call.
-        unsafe { bridge::ss_layer_set_bool(layer.0, key.as_ptr(), value) };
+        // SAFETY: a source of this engine; the text lives during the call.
+        unsafe { bridge::ss_source_set_bool(source.0, key.as_ptr(), value) };
     }
 
-    /// The settings of the source of the layer, as the engine keeps them.
-    pub fn layer_settings(&self, layer: LayerHandle) -> serde_json::Value {
-        // SAFETY: a layer of this engine; the text is copied and given back.
-        let json = unsafe { bridge::ss_layer_settings(layer.0) };
+    /// The settings of the source, as the engine keeps them.
+    pub fn source_settings(&self, source: SourceHandle) -> serde_json::Value {
+        // SAFETY: a source of this engine; the text is copied and given back.
+        let json = unsafe { bridge::ss_source_settings(source.0) };
         if json.is_null() {
             return serde_json::Value::Null;
         }
@@ -525,20 +549,34 @@ impl Engine {
         value.unwrap_or(serde_json::Value::Null)
     }
 
-    /// The options the source of the layer offers for its setting `setting`.
-    pub fn layer_options(&self, layer: LayerHandle, setting: &str) -> Vec<Choice> {
+    /// The options the source offers for its setting `setting`.
+    pub fn source_options(&self, source: SourceHandle, setting: &str) -> Vec<Choice> {
         let setting = text(setting);
         let mut choices: Vec<Choice> = Vec::new();
-        // SAFETY: a layer of this engine; `add_choice` only touches `choices`.
+        // SAFETY: a source of this engine; `add_choice` only touches `choices`.
         unsafe {
-            bridge::ss_layer_options(
-                layer.0,
+            bridge::ss_source_options(
+                source.0,
                 setting.as_ptr(),
                 add_choice,
                 &mut choices as *mut Vec<Choice> as *mut std::ffi::c_void,
             )
         };
         choices
+    }
+
+    pub fn performance(&self) -> Performance {
+        let mut performance = Performance::default();
+        // SAFETY: the engine is running; the four places are valid.
+        unsafe {
+            bridge::ss_performance(
+                &mut performance.cpu,
+                &mut performance.fps,
+                &mut performance.lagged,
+                &mut performance.total,
+            )
+        };
+        performance
     }
 }
 
@@ -638,6 +676,13 @@ impl Engine {
         unsafe { bridge::ss_audio_set_muted(sound.index(), muted) };
     }
 
+    /// Sets the volume of a sound, in dB (0 as it comes; at -60, silence).
+    pub fn set_volume(&self, sound: Sound, db: f32) {
+        let factor = if db <= -60.0 { 0.0 } else { 10f32.powf(db.min(0.0) / 20.0) };
+        // SAFETY: the engine is running; an unknown sound is ignored.
+        unsafe { bridge::ss_audio_set_volume(sound.index(), factor) };
+    }
+
     pub fn is_muted(&self, sound: Sound) -> bool {
         // SAFETY: the engine is running.
         unsafe { bridge::ss_audio_muted(sound.index()) }
@@ -663,7 +708,11 @@ impl Engine {
     }
 
     /// Starts recording into `folder` (created if missing). Returns the file.
-    pub fn start_recording(&self, folder: &std::path::Path) -> Result<std::path::PathBuf, RecordingError> {
+    pub fn start_recording(
+        &self,
+        folder: &std::path::Path,
+        canvas: Canvas,
+    ) -> Result<std::path::PathBuf, RecordingError> {
         use std::ffi::{c_char, CStr, CString};
 
         std::fs::create_dir_all(folder).map_err(|error| {
@@ -674,7 +723,8 @@ impl Engine {
             .map_err(|_| RecordingError::Folder(folder.display().to_string()))?;
         let mut path = vec![0 as c_char; 2048];
         // SAFETY: the engine is running; `path` has the size given.
-        let result = unsafe { bridge::ss_recording_start(folder_text.as_ptr(), path.as_mut_ptr(), path.len()) };
+        let result =
+            unsafe { bridge::ss_recording_start(folder_text.as_ptr(), canvas.index(), path.as_mut_ptr(), path.len()) };
         match result {
             bridge::OK => {
                 // SAFETY: the bridge wrote a text ended in zero.
@@ -795,21 +845,21 @@ impl Engine {
         false
     }
 
-    pub fn create_scene(&self, _name: &str) -> Option<SceneHandle> {
+    pub fn create_scene(&self, _canvas: Canvas, _name: &str) -> Option<SceneHandle> {
         None
     }
 
-    pub fn show_scene(&self, _scene: Option<SceneHandle>) {}
+    pub fn show_scene(&self, _canvas: Canvas, _scene: Option<SceneHandle>) {}
 
-    pub fn destroy_scene(&self, _scene: SceneHandle) {}
+    pub fn destroy_scene(&self, _canvas: Canvas, _scene: SceneHandle) {}
 
-    pub fn add_layer(
-        &self,
-        _scene: SceneHandle,
-        _kind: &str,
-        _name: &str,
-        _settings: &serde_json::Value,
-    ) -> Option<LayerHandle> {
+    pub fn create_source(&self, _kind: &str, _name: &str, _settings: &serde_json::Value) -> Option<SourceHandle> {
+        None
+    }
+
+    pub fn release_source(&self, _source: SourceHandle) {}
+
+    pub fn add_layer(&self, _scene: SceneHandle, _source: SourceHandle) -> Option<LayerHandle> {
         None
     }
 
@@ -821,18 +871,22 @@ impl Engine {
 
     pub fn set_layer_order(&self, _layer: LayerHandle, _position: usize) {}
 
-    pub fn place_layer(&self, _layer: LayerHandle, _placement: sharkstream::scenes::Placement) {}
+    pub fn place_layer(&self, _layer: LayerHandle, _canvas: Canvas, _placement: Placement) {}
 
-    pub fn set_layer_text(&self, _layer: LayerHandle, _key: &str, _value: &str) {}
+    pub fn set_source_text(&self, _source: SourceHandle, _key: &str, _value: &str) {}
 
-    pub fn set_layer_flag(&self, _layer: LayerHandle, _key: &str, _value: bool) {}
+    pub fn set_source_flag(&self, _source: SourceHandle, _key: &str, _value: bool) {}
 
-    pub fn layer_settings(&self, _layer: LayerHandle) -> serde_json::Value {
+    pub fn source_settings(&self, _source: SourceHandle) -> serde_json::Value {
         serde_json::Value::Null
     }
 
-    pub fn layer_options(&self, _layer: LayerHandle, _setting: &str) -> Vec<Choice> {
+    pub fn source_options(&self, _source: SourceHandle, _setting: &str) -> Vec<Choice> {
         Vec::new()
+    }
+
+    pub fn performance(&self) -> Performance {
+        Performance::default()
     }
 
     pub fn start_stream(&self, _key: &str, _bitrate: u32) -> Result<(), StreamError> {
@@ -859,6 +913,8 @@ impl Engine {
         false
     }
 
+    pub fn set_volume(&self, _sound: Sound, _db: f32) {}
+
     pub fn peak(&self, _sound: Sound) -> f32 {
         f32::NEG_INFINITY
     }
@@ -867,7 +923,11 @@ impl Engine {
         None
     }
 
-    pub fn start_recording(&self, _folder: &std::path::Path) -> Result<std::path::PathBuf, RecordingError> {
+    pub fn start_recording(
+        &self,
+        _folder: &std::path::Path,
+        _canvas: Canvas,
+    ) -> Result<std::path::PathBuf, RecordingError> {
         Err(RecordingError::NoEncoder)
     }
 

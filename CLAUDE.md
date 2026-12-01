@@ -22,6 +22,16 @@ El plan por etapas y su estado están en `README.md`.
   que haya directo. Sin servidor propio ni base de datos: la aplicación habla con Twitch
   desde el PC de cada persona. Kick y las demás, después.
 - **Licencia:** GPL-3.0, con política de marca aparte (`MARCA.md`).
+- **La ventana** sigue la maqueta que Kyo aprobó (la v2, en su lienzo de diseño:
+  <https://claude.ai/artifact/8WxBv36MdCFbJu1DRjRqrF>): a la izquierda, escenas y fuentes;
+  en el centro, la vista previa horizontal y la vertical lado a lado, y debajo el
+  mezclador y (bajo la vertical) la actividad de Twitch; a la derecha, la información del
+  directo y la fuente elegida; abajo, ajustes, rendimiento, cámara virtual (H/V), grabar
+  (un lienzo a elegir) y el directo (los dos lienzos a la vez). Su distribución viene de
+  la que Kyo usa en OBS.
+- **Una escena, dos disposiciones:** una sola lista de escenas y de fuentes; cada fuente
+  se enciende en el lienzo horizontal (H), en el vertical (V) o en los dos, y tiene su
+  propio sitio en cada uno. Cambiar de escena cambia los dos lienzos.
 
 ## Reglas
 
@@ -65,28 +75,43 @@ El plan por etapas y su estado están en `README.md`.
   2 s). Codificadores propios, aparte de los de la grabación.
 - Dispositivos de sonido: se eligen en Ajustes. Las listas salen de las propiedades de
   las propias fuentes (`ss_list`). Vacío significa «el de Windows».
-- Escenas y capas: la descripción guardada es `src/scenes.rs` (`escenas.json`); el
+- Lienzos: el horizontal es el lienzo principal del motor (1920 × 1080, el que mezcla el
+  sonido); el vertical (1080 × 1920) lo crea el puente con `obs_canvas_create_private`
+  (`ACTIVATE | SCENE_REF`, sin `MIX_AUDIO`, para no mezclar el sonido dos veces). Cada
+  vista previa dibuja su lienzo (`obs_render_canvas_texture_src_color_only` para el
+  vertical). La grabación toma el vídeo del lienzo elegido (`obs_canvas_get_video`); el
+  directo, por ahora, solo el horizontal.
+- Escenas y fuentes: la descripción guardada es `src/scenes.rs` (`escenas.json`); el
   escenario (`src/stage.rs`) las construye en el motor y aplica cada cambio a las dos
-  cosas a la vez. En el motor, las escenas van en el lienzo principal (`obs_canvas_scene_create`, como
-  pide OBS 33) y las fuentes de las capas son privadas (`obs_source_create_private`). Rust guarda una
-  referencia a cada capa (`obs_sceneitem_addref`) y la devuelve antes de cerrar el motor.
-  En la lista, la primera capa es la de delante; el motor cuenta desde la de atrás.
+  cosas a la vez. Cada escena son dos escenas del motor, una en cada lienzo
+  (`obs_canvas_scene_create`); cada fuente es una sola fuente privada
+  (`obs_source_create_private`) metida en las dos, con una capa en cada lienzo (su
+  visibilidad y su sitio). Rust guarda una referencia a cada fuente y a cada capa
+  (`obs_sceneitem_addref`) y las devuelve antes de cerrar el motor. En la lista, la
+  primera fuente es la de delante; el motor cuenta desde la de atrás. Las escenas
+  guardadas antes del lienzo vertical se leen igual: sus fuentes quedan solo en H.
 - Tipos de capa: pantalla (`monitor_capture`), ventana (`window_capture`), juego
   (`game_capture`), cámara (`dshow_input`) e imagen (`image_source`). Las opciones de
   cada una salen de las propiedades de su fuente (`ss_layer_options`).
-- Colocación: cada capa va en una caja centrada en (x, y) de `size` veces el lienzo, con
-  la imagen encajada sin deformarse (`OBS_BOUNDS_SCALE_INNER`). Mover con el ratón en la
-  vista previa (etapa 3.2) cambiará esos mismos valores.
+- Colocación: cada capa va en una caja centrada en (x, y), de `w` × `h`, todo en
+  fracciones de su lienzo, con la imagen encajada sin deformarse
+  (`OBS_BOUNDS_SCALE_INNER`). Mover con el ratón en las vistas previas cambiará esos
+  mismos valores.
 - `SharkStream.exe --probar-motor` arranca el motor sin ventana, monta una escena con una
-  capa de cada tipo (sin guardar nada), graba tres segundos y falla si el archivo no
+  fuente de cada tipo (sin guardar nada), graba tres segundos de cada lienzo y falla si el archivo no
   queda escrito o si el registro tiene algún error; lo ejecuta el
   flujo de GitHub (allí no hay GPU: graba con x264). Aquí (Linux) solo se puede comprobar
   con `cargo test` y `cargo check --target x86_64-pc-windows-gnu`.
 - Pendiente para el instalador: el motor necesita el Visual C++ Redistributable.
-- La ventana está en `src/app/`: `mod.rs` (vista previa, medidores y grabación),
-  `live.rs` (directo y cuenta), `scenes_panel.rs` (escenas y capas, a la derecha) y
-  `settings_page.rs` (Ajustes). Los ajustes ocupan el
-  sitio de la vista previa, que se oculta: es una ventana aparte y los taparía.
+- La ventana está en `src/app/`: `mod.rs` (la distribución, las vistas previas, la
+  grabación y las barras), `live.rs` (directo y cuenta), `mixer.rs` (mezclador),
+  `scenes_panel.rs` (escenas y fuentes a la izquierda, la fuente elegida a la derecha) y
+  `settings_page.rs` (Ajustes). Los ajustes ocupan el sitio de las vistas previas, que se
+  ocultan: son ventanas aparte y los taparían.
+- Pasos de la etapa 3 que faltan: mover y redimensionar con el ratón; mezclador con más
+  sonidos, pistas 1–6 y VOD de Twitch; información del directo y actividad (EventSub,
+  hará falta pedir más permisos a Twitch); fuente de navegador. En la ventana ya tienen
+  su sitio, con un texto que dice que llegan.
 
 ## Twitch
 

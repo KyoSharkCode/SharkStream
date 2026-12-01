@@ -1,33 +1,40 @@
-//! The panel of scenes and layers, to the right of the preview: choose the
-//! scene on the canvas, add and order its layers, and set up the chosen one.
+//! The scenes and their sources (the column on the left) and the chosen
+//! source (the column on the right).
+//!
+//! One list of scenes and one of sources: each source says on which canvas it
+//! shows (H and V), and has its own place on each one.
 
 use std::collections::HashMap;
 
 use eframe::egui::{self, Align, Layout, RichText, Ui};
 use serde_json::Value;
 
-use sharkstream::i18n::tr;
-use sharkstream::scenes::{Kind, Layer, Placement};
+use sharkstream::i18n::{tr, trf};
+use sharkstream::scenes::{Canvas, Kind, Layer, Placement};
 
-use super::{small, Notice, SharkStreamApp};
-use crate::engine::{Choice, Engine};
+use super::{panel_frame, small, Notice, SharkStreamApp};
+use crate::engine::{Choice, Engine, HEIGHT, WIDTH};
 use crate::stage::Stage;
 use crate::theme;
 use crate::widgets;
 
-/// The width of the panel.
-pub const WIDTH: f32 = 290.0;
-
-/// What the panel remembers between frames.
-#[derive(Default)]
+/// What the panels remember between frames.
 pub struct PanelState {
-    /// The chosen layer of the current scene.
+    /// The chosen source of the current scene.
     selected: Option<usize>,
     /// A scene being renamed, with the text so far.
     renaming_scene: Option<(usize, String)>,
-    /// The options of the settings of the chosen layer, read when it is chosen
-    /// (reading them is slow: windows, cameras…).
+    /// The canvas whose placement the right column shows.
+    placing: Canvas,
+    /// The options of the settings of the chosen source, read when it is
+    /// chosen (reading them is slow: windows, cameras…).
     options: HashMap<&'static str, Vec<Choice>>,
+}
+
+impl Default for PanelState {
+    fn default() -> Self {
+        PanelState { selected: None, renaming_scene: None, placing: Canvas::Horizontal, options: HashMap::new() }
+    }
 }
 
 impl PanelState {
@@ -39,7 +46,7 @@ impl PanelState {
     }
 }
 
-/// A change asked for in the panel, applied after drawing it.
+/// A change asked for in the panels, applied after drawing them.
 enum Action {
     SelectScene(usize),
     AddScene,
@@ -48,9 +55,10 @@ enum Action {
     AddLayer(Kind),
     RemoveLayer(usize),
     MoveLayer(usize, bool),
-    Visible(usize, bool),
+    Visible(usize, Canvas, bool),
+    Lock(usize, bool),
     RenameLayer(usize, String),
-    Place(usize, Placement),
+    Place(usize, Canvas, Placement),
     Text(usize, &'static str, String),
     Flag(usize, &'static str, bool),
     ChooseImage(usize),
@@ -58,133 +66,310 @@ enum Action {
 }
 
 impl SharkStreamApp {
-    pub(super) fn scenes_panel(&mut self, ui: &mut Ui) {
+    /// The column on the left: scenes and sources.
+    pub(super) fn scenes_column(&mut self, ui: &mut Ui) {
         let (Some(stage), Ok(engine)) = (&mut self.stage, &self.engine) else { return };
         let state = &mut self.panel;
         let mut actions = Vec::new();
 
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            scenes_list(ui, stage, state, &mut actions);
-            ui.add_space(14.0);
-            layers_list(ui, stage, state, &mut actions);
-            if let Some(index) = state.selected.filter(|&index| index < stage.layers().len()) {
-                ui.add_space(10.0);
-                ui.separator();
-                layer_details(ui, engine, stage, state, index, &mut actions);
+        scenes_list(ui, stage, state, &mut actions);
+        ui.add_space(super::GAP);
+        sources_list(ui, stage, state, &mut actions);
+
+        let pointer_down = ui.ctx().input(|input| input.pointer.any_down());
+        if let Err(message) = apply_all(engine, stage, state, actions, pointer_down) {
+            self.notice = Some(Notice::Failed(message));
+        }
+    }
+
+    /// The column on the right: the stream information and the chosen source.
+    pub(super) fn details_column(&mut self, ui: &mut Ui) {
+        panel_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(tr("Información del directo", "Stream information")).font(theme::bold(14.0)));
+            ui.add_space(4.0);
+            ui.label(small(
+                tr(
+                    "El título, la categoría y las etiquetas de Twitch, desde aquí. Llega en un próximo paso.",
+                    "The Twitch title, category and tags, from here. Coming in a next step.",
+                ),
+                theme::TEXTO_SECUNDARIO,
+            ));
+        });
+        ui.add_space(super::GAP);
+
+        let (Some(stage), Ok(engine)) = (&mut self.stage, &self.engine) else { return };
+        let state = &mut self.panel;
+        let mut actions = Vec::new();
+        panel_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.set_min_height(ui.available_height());
+            match state.selected.filter(|&index| index < stage.layers().len()) {
+                Some(index) => {
+                    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                        source_details(ui, engine, stage, state, index, &mut actions);
+                    });
+                }
+                None => {
+                    ui.label(RichText::new(tr("Fuente", "Source")).font(theme::bold(14.0)));
+                    ui.add_space(4.0);
+                    ui.label(small(
+                        tr(
+                            "Elige una fuente de la lista para ajustarla.",
+                            "Choose a source from the list to set it up.",
+                        ),
+                        theme::TEXTO_SECUNDARIO,
+                    ));
+                }
             }
         });
-
-        for action in actions {
-            if let Err(message) = apply(engine, stage, state, action) {
-                self.notice = Some(Notice::Failed(message));
-            }
-        }
-        // Saved once the mouse lets go (not on every step of a slider).
-        if !ui.ctx().input(|input| input.pointer.any_down()) {
-            stage.save();
+        let pointer_down = ui.ctx().input(|input| input.pointer.any_down());
+        if let Err(message) = apply_all(engine, stage, state, actions, pointer_down) {
+            self.notice = Some(Notice::Failed(message));
         }
     }
 }
 
-fn title(ui: &mut Ui, text: &str, add: impl FnOnce(&mut Ui)) {
+fn apply_all(
+    engine: &Engine,
+    stage: &mut Stage,
+    state: &mut PanelState,
+    actions: Vec<Action>,
+    pointer_down: bool,
+) -> Result<(), String> {
+    let mut result = Ok(());
+    for action in actions {
+        if let Err(message) = apply(engine, stage, state, action) {
+            result = Err(message);
+        }
+    }
+    // Saved once the mouse lets go (not on every step of a value being dragged).
+    if !pointer_down {
+        stage.save();
+    }
+    result
+}
+
+fn heading(ui: &mut Ui, text: &str, add: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new(text).font(theme::bold(15.0)));
+        ui.label(RichText::new(text).font(theme::bold(14.0)));
         ui.with_layout(Layout::right_to_left(Align::Center), add);
     });
 }
 
 fn scenes_list(ui: &mut Ui, stage: &Stage, state: &mut PanelState, actions: &mut Vec<Action>) {
-    title(ui, tr("Escenas", "Scenes"), |ui| {
-        if widgets::text_button(ui, tr("+ Escena", "+ Scene"), theme::ACENTO).clicked() {
-            actions.push(Action::AddScene);
-        }
-    });
-    for (index, scene) in stage.scenes().iter().enumerate() {
-        let current = index == stage.current();
-        if let Some((renaming, text)) = &mut state.renaming_scene {
-            if *renaming == index {
-                let response = ui.add(egui::TextEdit::singleline(text).desired_width(f32::INFINITY));
-                response.request_focus();
-                if response.lost_focus() {
-                    actions.push(Action::RenameScene(index, text.clone()));
+    panel_frame().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        heading(ui, tr("Escenas", "Scenes"), |ui| {
+            if widgets::icon_button(ui, "+", tr("Añadir una escena", "Add a scene"), true).clicked() {
+                actions.push(Action::AddScene);
+            }
+        });
+        ui.add_space(2.0);
+        for (index, scene) in stage.scenes().iter().enumerate() {
+            let current = index == stage.current();
+            if let Some((renaming, text)) = &mut state.renaming_scene {
+                if *renaming == index {
+                    let response = ui.add(egui::TextEdit::singleline(text).desired_width(f32::INFINITY));
+                    response.request_focus();
+                    if response.lost_focus() {
+                        actions.push(Action::RenameScene(index, text.clone()));
+                    }
+                    continue;
                 }
-                continue;
+            }
+            let response = row_button(ui, current, &scene.name, theme::TEXTO);
+            if response.clicked() {
+                actions.push(Action::SelectScene(index));
+            }
+            if response.double_clicked() {
+                state.renaming_scene = Some((index, scene.name.clone()));
             }
         }
-        let response = ui.add_sized([ui.available_width(), 24.0], egui::Button::selectable(current, &scene.name));
-        if response.clicked() {
-            actions.push(Action::SelectScene(index));
-        }
-        if response.double_clicked() {
-            state.renaming_scene = Some((index, scene.name.clone()));
-        }
-    }
-    ui.horizontal(|ui| {
-        if widgets::text_button(ui, tr("Cambiar nombre", "Rename"), theme::TEXTO_SECUNDARIO).clicked() {
-            state.renaming_scene = Some((stage.current(), stage.scenes()[stage.current()].name.clone()));
-        }
-        if stage.scenes().len() > 1
-            && widgets::text_button(ui, tr("Eliminar escena", "Delete scene"), theme::TEXTO_SECUNDARIO).clicked()
-        {
-            actions.push(Action::RemoveScene(stage.current()));
-        }
-    });
-}
-
-fn layers_list(ui: &mut Ui, stage: &Stage, state: &mut PanelState, actions: &mut Vec<Action>) {
-    title(ui, tr("Capas", "Layers"), |ui| {
-        ui.menu_button(RichText::new(tr("+ Capa", "+ Layer")).color(theme::ACENTO), |ui| {
-            for kind in Kind::ALL {
-                if ui.button(kind.name()).clicked() {
-                    actions.push(Action::AddLayer(kind));
-                    ui.close();
-                }
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            if widgets::text_button(ui, tr("Cambiar nombre", "Rename"), theme::TEXTO_SECUNDARIO).clicked() {
+                state.renaming_scene = Some((stage.current(), stage.scenes()[stage.current()].name.clone()));
+            }
+            if stage.scenes().len() > 1
+                && widgets::text_button(ui, tr("Eliminar", "Delete"), theme::TEXTO_SECUNDARIO)
+                    .on_hover_text(tr("Elimina la escena actual", "Deletes the current scene"))
+                    .clicked()
+            {
+                actions.push(Action::RemoveScene(stage.current()));
             }
         });
     });
-    if stage.layers().is_empty() {
+}
+
+/// A row of a list: the whole width, highlighted when chosen.
+fn row_button(ui: &mut Ui, chosen: bool, text: &str, color: egui::Color32) -> egui::Response {
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 30.0), egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        if chosen {
+            ui.painter().rect(
+                rect,
+                theme::RADIO,
+                theme::ACENTO.gamma_multiply(0.14),
+                egui::Stroke::new(1.0, theme::ACENTO),
+                egui::StrokeKind::Inside,
+            );
+        } else if response.hovered() {
+            ui.painter().rect_filled(rect, theme::RADIO, theme::PANEL_ELEVADO);
+        }
+        let font = if chosen { theme::bold(theme::TAM_TEXTO) } else { theme::body(theme::TAM_TEXTO) };
+        ui.painter().text(rect.left_center() + egui::vec2(10.0, 0.0), egui::Align2::LEFT_CENTER, text, font, color);
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn sources_list(ui: &mut Ui, stage: &Stage, state: &mut PanelState, actions: &mut Vec<Action>) {
+    panel_frame().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.set_min_height(ui.available_height());
+        heading(ui, tr("Fuentes", "Sources"), |ui| {
+            ui.menu_button(RichText::new("+").font(theme::bold(theme::TAM_TEXTO + 2.0)).color(theme::ACENTO), |ui| {
+                for kind in Kind::ALL {
+                    if ui.button(kind.name()).clicked() {
+                        actions.push(Action::AddLayer(kind));
+                        ui.close();
+                    }
+                }
+            })
+            .response
+            .on_hover_text(tr("Añadir una fuente", "Add a source"));
+        });
         ui.label(small(
             tr(
-                "Esta escena está vacía. Añade una capa con «+ Capa».",
-                "This scene is empty. Add a layer with «+ Layer».",
+                "H y V: en qué lienzo se ve. La de arriba va delante.",
+                "H and V: which canvas shows it. The top one is in front.",
             ),
             theme::TEXTO_SECUNDARIO,
         ));
-    }
-    ui.label(small(tr("La de arriba se ve delante.", "The top one is shown in front."), theme::TEXTO_SECUNDARIO));
-    let count = stage.layers().len();
-    for (index, layer) in stage.layers().iter().enumerate() {
+        ui.add_space(4.0);
+        if stage.layers().is_empty() {
+            ui.label(small(
+                tr("Esta escena está vacía. Añade una fuente con +.", "This scene is empty. Add a source with +."),
+                theme::TEXTO_SECUNDARIO,
+            ));
+        }
+        let count = stage.layers().len();
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, true])
+            .max_height((ui.available_height() - 40.0).max(80.0))
+            .show(ui, |ui| {
+                for (index, layer) in stage.layers().iter().enumerate() {
+                    source_row(ui, stage, state, index, layer, actions);
+                }
+            });
+        // The tools for the chosen source.
+        ui.add_space(4.0);
+        ui.separator();
         ui.horizontal(|ui| {
-            let mut visible = layer.visible;
-            if ui.checkbox(&mut visible, "").on_hover_text(tr("Mostrar u ocultar", "Show or hide")).changed() {
-                actions.push(Action::Visible(index, visible));
-            }
-            let mut name = RichText::new(&layer.name);
-            if !stage.layer_works(index) {
-                name = name.color(theme::ERROR);
-            } else if !layer.visible {
-                name = name.color(theme::TEXTO_SECUNDARIO);
-            }
-            let selected = state.selected == Some(index);
-            let width = (ui.available_width() - 60.0).max(40.0);
-            if ui.add_sized([width, 22.0], egui::Button::selectable(selected, name)).clicked() {
-                state.select(if selected { None } else { Some(index) });
-            }
-            if ui.add_enabled(index > 0, egui::Button::new("▲").small()).on_hover_text(tr("Subir", "Up")).clicked() {
+            let selected = state.selected.filter(|&index| index < count);
+            let has = selected.is_some();
+            let index = selected.unwrap_or(0);
+            if widgets::icon_button(ui, "▲", tr("Subir (más adelante)", "Up (more to the front)"), has && index > 0)
+                .clicked()
+            {
                 actions.push(Action::MoveLayer(index, true));
             }
-            if ui
-                .add_enabled(index + 1 < count, egui::Button::new("▼").small())
-                .on_hover_text(tr("Bajar", "Down"))
-                .clicked()
+            if widgets::icon_button(
+                ui,
+                "▼",
+                tr("Bajar (más atrás)", "Down (more to the back)"),
+                has && index + 1 < count,
+            )
+            .clicked()
             {
                 actions.push(Action::MoveLayer(index, false));
             }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if widgets::icon_button(ui, "✕", tr("Quitar la fuente elegida", "Remove the chosen source"), has)
+                    .clicked()
+                {
+                    actions.push(Action::RemoveLayer(index));
+                }
+            });
         });
+    });
+}
+
+fn source_row(
+    ui: &mut Ui,
+    stage: &Stage,
+    state: &mut PanelState,
+    index: usize,
+    layer: &Layer,
+    actions: &mut Vec<Action>,
+) {
+    let selected = state.selected == Some(index);
+    let works = stage.layer_works(index);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let text_color = if !works {
+            theme::ERROR
+        } else if !layer.visible_h && !layer.visible_v {
+            theme::TEXTO_SECUNDARIO
+        } else {
+            theme::TEXTO
+        };
+        // The name takes what is left after the lock and the two chips.
+        let name_width = (ui.available_width() - 3.0 * 28.0).max(60.0);
+        let mut row = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(egui::Rect::from_min_size(ui.cursor().min, egui::vec2(name_width, 30.0)))
+                .layout(Layout::left_to_right(Align::Center)),
+        );
+        let label = format!("{}  {}", kind_symbol(layer.kind), layer.name);
+        if row_button(&mut row, selected, &label, text_color).clicked() {
+            state.select(if selected { None } else { Some(index) });
+        }
+        ui.allocate_space(egui::vec2(name_width, 30.0));
+        let lock = if layer.locked { "🔒" } else { "🔓" };
+        let lock_hint = if layer.locked {
+            tr("Bloqueada: pulsa para soltarla", "Locked: click to unlock")
+        } else {
+            tr("Bloquear para no moverla sin querer", "Lock so it is not moved by mistake")
+        };
+        if widgets::icon_button(ui, lock, lock_hint, true).clicked() {
+            actions.push(Action::Lock(index, !layer.locked));
+        }
+        for canvas in Canvas::BOTH {
+            let on = layer.visible(canvas);
+            let hint = if on {
+                trf(
+                    "Se ve en el lienzo {}: pulsa para ocultarla",
+                    "Shown on the {} canvas: click to hide",
+                    &[&canvas.name().to_lowercase()],
+                )
+            } else {
+                trf(
+                    "Oculta en el lienzo {}: pulsa para mostrarla",
+                    "Hidden on the {} canvas: click to show",
+                    &[&canvas.name().to_lowercase()],
+                )
+            };
+            if widgets::chip(ui, canvas.letter(), on, &hint).clicked() {
+                actions.push(Action::Visible(index, canvas, !on));
+            }
+        }
+    });
+}
+
+/// A symbol for each kind of source, before its name.
+fn kind_symbol(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Screen => "▭",
+        Kind::Window => "◻",
+        Kind::Game => "◆",
+        Kind::Camera => "◉",
+        Kind::Image => "▣",
     }
 }
 
-fn layer_details(
+fn source_details(
     ui: &mut Ui,
     engine: &Engine,
     stage: &Stage,
@@ -193,25 +378,25 @@ fn layer_details(
     actions: &mut Vec<Action>,
 ) {
     let layer = &stage.layers()[index];
-    title(ui, layer.kind.name(), |ui| {
-        if widgets::text_button(ui, tr("Eliminar", "Delete"), theme::ERROR).clicked() {
+    heading(ui, layer.kind.name(), |ui| {
+        if widgets::text_button(ui, tr("Quitar", "Remove"), theme::ERROR).clicked() {
             actions.push(Action::RemoveLayer(index));
         }
     });
     if !stage.layer_works(index) {
         ui.label(small(
             tr(
-                "El motor no pudo crear esta capa. Los detalles están en el registro.",
-                "The engine could not create this layer. The details are in the log.",
+                "El motor no pudo crear esta fuente. Los detalles están en el registro.",
+                "The engine could not create this source. The details are in the log.",
             ),
             theme::ERROR,
         ));
         return;
     }
 
+    ui.label(small(tr("Nombre", "Name"), theme::TEXTO_SECUNDARIO));
     let mut name = layer.name.clone();
-    let response = ui.add(egui::TextEdit::singleline(&mut name).desired_width(f32::INFINITY));
-    if response.changed() {
+    if ui.add(egui::TextEdit::singleline(&mut name).desired_width(f32::INFINITY)).changed() {
         actions.push(Action::RenameLayer(index, name));
     }
     ui.add_space(6.0);
@@ -288,6 +473,7 @@ fn layer_details(
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_else(|| tr("Ninguna todavía", "None yet").to_string());
+            ui.label(small(tr("Imagen", "Image"), theme::TEXTO_SECUNDARIO));
             ui.label(small(shown, theme::TEXTO));
             if widgets::text_button(ui, tr("Elegir imagen…", "Choose image…"), theme::ACENTO).clicked() {
                 actions.push(Action::ChooseImage(index));
@@ -295,9 +481,8 @@ fn layer_details(
         }
     }
 
-    // Where it goes.
-    ui.add_space(8.0);
-    placement(ui, layer, index, actions);
+    ui.add_space(10.0);
+    placement(ui, layer, index, state, actions);
 }
 
 /// A list to choose a text setting from `options`.
@@ -320,14 +505,15 @@ fn choice(
             }
         });
     let mut chosen = current.to_string();
-    egui::ComboBox::from_id_salt(("ajuste", index, key)).width(ui.available_width()).selected_text(selected).show_ui(
-        ui,
-        |ui| {
+    egui::ComboBox::from_id_salt(("ajuste", index, key))
+        .width(ui.available_width())
+        .selected_text(selected)
+        .truncate()
+        .show_ui(ui, |ui| {
             for option in options {
                 ui.selectable_value(&mut chosen, option.id.clone(), &option.name);
             }
-        },
-    );
+        });
     if chosen != current {
         actions.push(Action::Text(index, key, chosen));
     }
@@ -349,31 +535,74 @@ fn refresh(ui: &mut Ui, actions: &mut Vec<Action>) {
     }
 }
 
-/// The size of the layer and where it goes: one of nine spots.
-fn placement(ui: &mut Ui, layer: &Layer, index: usize, actions: &mut Vec<Action>) {
-    let current = layer.placement;
-    ui.label(small(tr("Tamaño", "Size"), theme::TEXTO_SECUNDARIO));
-    let mut percent = current.size * 100.0;
-    let slider = egui::Slider::new(&mut percent, 5.0..=100.0).suffix(" %").fixed_decimals(0);
-    if ui.add(slider).changed() {
-        // It grows or shrinks around its centre.
-        actions.push(Action::Place(index, Placement { size: percent / 100.0, ..current }));
-    }
-    ui.label(small(tr("Posición", "Position"), theme::TEXTO_SECUNDARIO));
-    egui::Grid::new(("posicion", index)).spacing([4.0, 4.0]).show(ui, |ui| {
-        for row in 0..3u8 {
-            for column in 0..3u8 {
-                let spot = current.at_spot(column, row);
-                let here = (spot.x - current.x).abs() < 0.001 && (spot.y - current.y).abs() < 0.001;
-                if ui.add_sized([28.0, 20.0], egui::Button::selectable(here, "")).clicked() {
-                    actions.push(Action::Place(index, spot));
-                }
+/// Where the source goes on each canvas: a box, in pixels of that canvas.
+fn placement(ui: &mut Ui, layer: &Layer, index: usize, state: &mut PanelState, actions: &mut Vec<Action>) {
+    ui.label(small(tr("Colocación en cada lienzo", "Placement on each canvas"), theme::TEXTO_SECUNDARIO));
+    ui.horizontal(|ui| {
+        for canvas in Canvas::BOTH {
+            if ui.selectable_label(state.placing == canvas, canvas.name()).clicked() {
+                state.placing = canvas;
             }
-            ui.end_row();
         }
     });
-    if widgets::text_button(ui, tr("Llenar la pantalla", "Fill the screen"), theme::ACENTO).clicked() {
-        actions.push(Action::Place(index, Placement::FULL));
+    let canvas = state.placing;
+    if !layer.visible(canvas) {
+        ui.label(small(
+            trf(
+                "Oculta en el lienzo {}. Enciende su {} en la lista para verla.",
+                "Hidden on the {} canvas. Turn on its {} in the list to see it.",
+                &[&canvas.name().to_lowercase(), canvas.letter()],
+            ),
+            theme::AVISO,
+        ));
+    }
+    let (width, height) = match canvas {
+        Canvas::Horizontal => (WIDTH as f32, HEIGHT as f32),
+        Canvas::Vertical => (HEIGHT as f32, WIDTH as f32),
+    };
+    let current = layer.placement(canvas);
+    let mut values = [current.x * width, current.y * height, current.w * width, current.h * height];
+    let labels =
+        [tr("X (centro)", "X (centre)"), tr("Y (centro)", "Y (centre)"), tr("Ancho", "Width"), tr("Alto", "Height")];
+    let mut changed = false;
+    ui.add_enabled_ui(!layer.locked, |ui| {
+        egui::Grid::new(("colocacion", index)).num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+            for (value, label) in values.iter_mut().zip(labels) {
+                ui.label(small(label, theme::TEXTO_SECUNDARIO));
+                if ui.add(egui::DragValue::new(value).speed(4.0).suffix(" px").max_decimals(0)).changed() {
+                    changed = true;
+                }
+                ui.end_row();
+            }
+        });
+        if changed {
+            let placement =
+                Placement { x: values[0] / width, y: values[1] / height, w: values[2] / width, h: values[3] / height };
+            actions.push(Action::Place(index, canvas, placement));
+        }
+        ui.horizontal_wrapped(|ui| {
+            if widgets::text_button(ui, tr("Llenar el lienzo", "Fill the canvas"), theme::ACENTO).clicked() {
+                actions.push(Action::Place(index, canvas, Placement::FULL));
+            }
+            if widgets::text_button(ui, tr("Centrar", "Centre"), theme::ACENTO).clicked() {
+                actions.push(Action::Place(index, canvas, current.centred()));
+            }
+        });
+        let other = canvas.other();
+        let copy = trf(
+            "Copiar esta colocación al lienzo {}",
+            "Copy this placement to the {} canvas",
+            &[&other.name().to_lowercase()],
+        );
+        if widgets::text_button(ui, &copy, theme::TEXTO_SECUNDARIO).clicked() {
+            actions.push(Action::Place(index, other, current));
+        }
+    });
+    if layer.locked {
+        ui.label(small(
+            tr("Bloqueada: suéltala con el candado para moverla.", "Locked: unlock it with the padlock to move it."),
+            theme::TEXTO_SECUNDARIO,
+        ));
     }
 }
 
@@ -406,13 +635,15 @@ fn apply(engine: &Engine, stage: &mut Stage, state: &mut PanelState, action: Act
         }
         Action::MoveLayer(index, up) => {
             stage.move_layer(engine, index, up);
-            let moved = if up { index.saturating_sub(1) } else { (index + 1).min(stage.layers().len() - 1) };
-            // The chosen layer stays chosen where it went (its options are still good).
+            let moved =
+                if up { index.saturating_sub(1) } else { (index + 1).min(stage.layers().len().saturating_sub(1)) };
+            // The chosen source stays chosen where it went (its options are still good).
             state.selected = Some(moved);
         }
-        Action::Visible(index, visible) => stage.set_visible(engine, index, visible),
+        Action::Visible(index, canvas, visible) => stage.set_visible(engine, index, canvas, visible),
+        Action::Lock(index, locked) => stage.set_locked(index, locked),
         Action::RenameLayer(index, name) => stage.rename_layer(index, &name),
-        Action::Place(index, placement) => stage.place(engine, index, placement),
+        Action::Place(index, canvas, placement) => stage.place(engine, index, canvas, placement),
         Action::Text(index, key, value) => stage.set_text(engine, index, key, &value),
         Action::Flag(index, key, value) => stage.set_flag(engine, index, key, value),
         Action::ChooseImage(index) => {

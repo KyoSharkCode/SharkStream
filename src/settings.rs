@@ -9,7 +9,7 @@ use crate::{log, paths};
 /// 6000.
 pub const STREAM_BITRATES: [u32; 4] = [2500, 3500, 4500, 6000];
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     /// The device for the sound of the computer; empty: the one of Windows.
@@ -21,6 +21,11 @@ pub struct Settings {
     pub monitor: String,
     /// The bitrate of the stream, in kbps.
     pub stream_bitrate: u32,
+    /// The volume of the sound of the computer and of the microphone, in dB.
+    pub desktop_volume: f32,
+    pub microphone_volume: f32,
+    /// The canvas recorded: the vertical one instead of the horizontal one.
+    pub record_vertical: bool,
 }
 
 impl Default for Settings {
@@ -30,6 +35,9 @@ impl Default for Settings {
             microphone_device: String::new(),
             monitor: String::new(),
             stream_bitrate: 6000,
+            desktop_volume: 0.0,
+            microphone_volume: 0.0,
+            record_vertical: false,
         }
     }
 }

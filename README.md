@@ -42,9 +42,9 @@ respaldado por el OBS Project.**
 | 0. Cimientos | Motor fijado y compilado en GitHub, licencia y créditos | Hecha |
 | 1. Primer latido | La aplicación arranca el motor y muestra la pantalla en la vista previa | Hecha |
 | 2. Grabar y transmitir | Codificador de GPU, audio, grabación y directo en Twitch, con la cuenta conectada | Hecha (versión 0.1.0) |
-| 3. Escenas y fuentes | Ventana, juego, cámara, imagen y navegador, con capas | En curso: escenas y capas, en pruebas; mover con el ratón y navegador, pendientes |
+| 3. Escenas, fuentes y lienzo vertical | La ventana definitiva; escenas con fuentes de pantalla, ventana, juego, cámara e imagen; una escena, dos disposiciones (horizontal y vertical); mover con el ratón; mezclador con pistas y VOD de Twitch; información del directo y actividad; fuente de navegador | En curso: ventana nueva y lienzo vertical, en pruebas |
 | 4. Spout2 | Fuente propia para el avatar | Pendiente |
-| 5. Lienzo vertical | Una escena, dos disposiciones | Pendiente |
+| 5. Directo vertical y cámara virtual | El directo de los dos lienzos a la vez y una cámara virtual para cada uno | Pendiente |
 | 6. Estreno | Instalador y entrada en el catálogo de SharkTools | Pendiente |
 
 ## Compilar
