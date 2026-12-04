@@ -3,8 +3,6 @@
 
 mod app;
 mod engine;
-#[cfg(windows)]
-mod preview;
 mod stage;
 mod theme;
 mod widgets;
@@ -70,6 +68,8 @@ fn test_engine() -> ExitCode {
         }
     }
     log::info(&format!("PRUEBA DEL MOTOR: escena con {} capas", stage.layers().len()));
+    // A fade, the transition by default (if it cannot be made, the log has the error).
+    engine.configure_transition(&sharkstream::settings::Transition::default());
     engine.start_sound("", "");
     log::info(&format!(
         "PRUEBA DEL MOTOR: {} salidas de sonido, {} micrófonos",

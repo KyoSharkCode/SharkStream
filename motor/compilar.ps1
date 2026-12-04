@@ -39,7 +39,11 @@ $objetivos = @(
     'obs-qsv11', 'obs-qsv-test',
     'obs-x264',
     # Salidas (RTMP y grabación) y la lista de servicios de directo.
-    'obs-outputs', 'rtmp-services'
+    'obs-outputs', 'rtmp-services',
+    # Fuente de navegador (CEF y Qt, que la configuración descarga ya compilados),
+    # su proceso de páginas y la biblioteca de la interfaz que pide (sin interfaz
+    # detrás, sus llamadas no hacen nada).
+    'obs-browser', 'obs-browser-helper', 'obs-frontend-api'
 )
 
 function Ejecutar {
@@ -54,7 +58,7 @@ if (-not (Test-Path (Join-Path $obs 'CMakeLists.txt'))) {
 }
 
 # Los submódulos del propio OBS: su configuración los exige aunque aquí no se
-# compilen todos (la fuente de navegador llegará en otra etapa).
+# compilen todos (obs-websocket no; de él solo se usa una cabecera).
 if (-not (Test-Path (Join-Path $obs 'deps/libdshowcapture/src/CMakeLists.txt')) -or
     -not (Test-Path (Join-Path $obs 'plugins/obs-browser/CMakeLists.txt')) -or
     -not (Test-Path (Join-Path $obs 'plugins/obs-websocket/CMakeLists.txt'))) {
@@ -80,8 +84,9 @@ try {
         '-DENABLE_FRONTEND=OFF',
         '-DENABLE_SCRIPTING=OFF',
         '-DENABLE_VST=OFF',
-        # Todavía no: la fuente de navegador (CEF).
-        '-DENABLE_BROWSER=OFF',
+        # La fuente de navegador. Su código incluye Qt aunque no haya interfaz (solo
+        # lo usa para los paneles y las ayudas emergentes, que aquí no aparecen).
+        '-DENABLE_BROWSER=ON',
         # Hardware y salidas que SharkStream no usa.
         '-DENABLE_AJA=OFF',
         '-DENABLE_DECKLINK=OFF',
@@ -121,6 +126,14 @@ $binarios = Join-Path $Salida 'bin/64bit'
 New-Item -ItemType Directory -Force $binarios | Out-Null
 Copy-Item (Join-Path $dependencias.FullName 'bin/*.dll') $binarios
 
+# Las tres bibliotecas de Qt con las que se enlaza la fuente de navegador.
+$qt = Get-ChildItem (Join-Path $obs '.deps') -Directory |
+    Where-Object { $_.Name -like 'obs-deps-qt6-*-x64' } | Select-Object -First 1
+if (-not $qt) { throw 'No se encontró Qt en las dependencias descargadas (.deps/obs-deps-qt6-*-x64)' }
+foreach ($biblioteca in 'Qt6Core.dll', 'Qt6Gui.dll', 'Qt6Widgets.dll') {
+    Copy-Item (Join-Path $qt.FullName "bin/$biblioteca") $binarios
+}
+
 # Para enlazar la aplicación con el motor: la biblioteca de importación y la
 # cabecera que genera la configuración.
 $enlace = Join-Path $Salida 'lib'
@@ -147,7 +160,9 @@ $imprescindibles = @(
     'win-wasapi.dll', 'win-dshow.dll', 'image-source.dll', 'obs-text.dll',
     'obs-filters.dll', 'obs-transitions.dll',
     'obs-ffmpeg.dll', 'obs-ffmpeg-mux.exe', 'obs-nvenc.dll', 'obs-qsv11.dll', 'obs-x264.dll',
-    'obs-outputs.dll', 'rtmp-services.dll'
+    'obs-outputs.dll', 'rtmp-services.dll',
+    'obs-browser.dll', 'obs-browser-page.exe', 'libcef.dll', 'obs-frontend-api.dll',
+    'Qt6Core.dll', 'Qt6Gui.dll', 'Qt6Widgets.dll'
 )
 $nombres = Get-ChildItem $Salida -Recurse -File | ForEach-Object { $_.Name }
 $faltan = $imprescindibles | Where-Object { $_ -notin $nombres }

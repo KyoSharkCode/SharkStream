@@ -61,8 +61,13 @@ El plan por etapas y su estado están en `README.md`.
   aplicación se coloca en `bin\64bit` y cambia a esa carpeta al arrancar.
 - Las escenas pertenecen a un lienzo, que guarda su propia referencia: al cerrar hay que
   retirarlas (`obs_source_remove`) antes de soltarlas.
-- La vista previa es una ventana hija sobre la que dibuja el motor (`src/preview.rs`); la
-  interfaz no puede pintar encima de ella.
+- Las vistas previas son imágenes de la interfaz, por debajo de todo lo demás (menús y
+  desplegables se abren encima). El puente lee cada lienzo en un callback del motor
+  (`obs_add_main_rendered_callback`, uno de cada dos fotogramas): lo dibuja al tamaño
+  pedido (`ss_preview_request`) en un `gs_texrender` y lo copia a la memoria con dos
+  `gs_stagesurface` (se lee la del fotograma anterior, para no esperar a la tarjeta). La
+  ventana lo recoge con `ss_preview_frame` (un candado de giro con `os_atomic_…`) y lo pinta
+  como textura de egui (`src/app/mod.rs`, `paint_canvas`). Tamaño 0 × 0 = no leer.
 - Canales de salida del motor: 0 la imagen (la escena), 1 el sonido del equipo y 2 el
   micrófono (`wasapi_output_capture` / `wasapi_input_capture`, con el dispositivo de Ajustes).
   Todo lo que suena va a la mezcla 0, la que oyen la grabación y el directo.
@@ -96,23 +101,39 @@ El plan por etapas y su estado están en `README.md`.
   guardadas antes del lienzo vertical se leen igual: sus fuentes quedan solo en H.
 - Tipos de capa: avatar por Spout2 (`sharkstream_spout2`, nuestra), pantalla
   (`monitor_capture`), ventana (`window_capture`), juego (`game_capture`), cámara
-  (`dshow_input`) e imagen (`image_source`). Las opciones de
+  (`dshow_input`), imagen (`image_source`) y web (`browser_source`). Las opciones de
   cada una salen de las propiedades de su fuente (`ss_layer_options`).
+- Fuente web (`obs-browser`, con CEF): se compila con `ENABLE_BROWSER=ON`. Su código
+  incluye Qt sin condiciones (solo lo usa para los paneles y las ayudas emergentes, que
+  aquí no aparecen), así que lleva `Qt6Core`, `Qt6Gui` y `Qt6Widgets.dll` en `bin\64bit`.
+  Pide `obs-frontend-api.dll`, que sin interfaz no hace nada. Va con aceleración de la tarjeta (`BrowserHWAccel` en
+  los datos privados del motor, antes de cargar los módulos). Sus archivos (CEF y
+  `obs-browser-page.exe`) van en `core/obs-browser`. Una página nueva mide 1920 × 1080 y
+  el panel solo manda el enlace o el tamaño al terminar de escribirlos (cada cambio
+  recarga la página); «Recargar» pulsa su botón `refreshnocache` (`ss_source_press`).
+  Su sonido va directo a Windows (`reroute_audio` sin tocar), así que lo recoge la
+  captura del sonido del equipo.
 - Colocación: cada capa va en una caja centrada en (x, y), de `w` × `h`, todo en
   fracciones de su lienzo, con la imagen encajada sin deformarse
   (`OBS_BOUNDS_SCALE_INNER`).
-- Ratón en las vistas previas (`src/app/canvas_edit.rs`): las vistas previas dejan pasar
-  el ratón a la interfaz (`HTTRANSPARENT`), que elige, mueve (con imán a bordes y
-  centro) y redimensiona por las esquinas sin deformar. Al soltar, la caja queda igual
-  que la imagen. El recuadro de la fuente elegida lo dibuja el motor
-  (`ss_preview_set_box`), porque la interfaz no puede pintar encima.
+- Ratón en las vistas previas (`src/app/canvas_edit.rs`): la interfaz elige, mueve (con
+  imán a bordes y centro) y redimensiona por las esquinas sin deformar. Al soltar, la caja
+  queda igual que la imagen. El recuadro de la fuente elegida lo pinta la interfaz encima
+  de la vista previa (`paint_box`).
 - Transformaciones (`Transform` en `src/scenes.rs`, una por lienzo): giro de 90 en 90,
   volteos (escala negativa: con caja, el motor solo mira su signo) y estirar
   (`OBS_BOUNDS_STRETCH`). De lado, el puente da al motor la caja al revés, porque encaja
   antes de girar.
+- Transiciones (Ajustes): corte, desvanecido (con su duración) o stinger (un vídeo
+  `.webm`/`.mov` con transparencia por encima; la escena cambia en el «punto de
+  transición», en ms). Una transición del motor por lienzo (`cut_transition`,
+  `fade_transition`, `obs_stinger_transition`, en el canal 0 de cada lienzo); el stinger
+  vertical puede tener su propio vídeo o usar el horizontal, y sin vídeo es un corte.
+  `ss_transition_configure` crea las nuevas y les pasa la escena que se ve;
+  `ss_scene_show` cambia con transición, o al instante al montar o cerrar. Los .webm con
+  transparencia los lee `libvpx` (el motor lo elige si el vídeo dice `alpha_mode=1`).
 - Menús flotantes (`src/app/menus.rs`): el «+» y el clic derecho sobre una fuente se
-  dibujan en una ventanita propia (un viewport de egui) para que las vistas previas no
-  los tapen. Atajos como en OBS: Ctrl+F, Ctrl+S, Ctrl+D, Ctrl+R, Ctrl+Mayús+C/V, Supr y
+  dibujan en una ventanita propia (un viewport de egui), que puede salir de la ventana. Atajos como en OBS: Ctrl+F, Ctrl+S, Ctrl+D, Ctrl+R, Ctrl+Mayús+C/V, Supr y
   las flechas.
 - Spout2 (`motor/puente/spout.c`, escrita desde cero): una fuente del motor registrada
   por el puente al arrancar. Lee la lista de emisores (memoria compartida
@@ -127,7 +148,7 @@ El plan por etapas y su estado están en `README.md`.
   sistema de iconos de la familia, con borde coral y ondas de emisión). Va en el `.exe`
   (`winresource`, en `build.rs`) y en la ventana.
 - `SharkStream.exe --probar-motor` arranca el motor sin ventana, monta una escena con una
-  fuente de cada tipo (sin guardar nada), graba tres segundos de cada lienzo y falla si el archivo no
+  fuente de cada tipo (sin guardar nada), prepara un desvanecido, graba tres segundos de cada lienzo y falla si el archivo no
   queda escrito o si el registro tiene algún error; lo ejecuta el
   flujo de GitHub (allí no hay GPU: graba con x264). Aquí (Linux) solo se puede comprobar
   con `cargo test` y `cargo check --target x86_64-pc-windows-gnu`.
@@ -136,12 +157,12 @@ El plan por etapas y su estado están en `README.md`.
 - La ventana está en `src/app/`: `mod.rs` (la distribución, las vistas previas, la
   grabación y las barras), `live.rs` (directo y cuenta), `mixer.rs` (mezclador),
   `scenes_panel.rs` (escenas y fuentes a la izquierda, la fuente elegida a la derecha) y
-  `settings_page.rs` (Ajustes). Los ajustes ocupan el sitio de las vistas previas, que se
-  ocultan: son ventanas aparte y los taparían.
+  `settings_page.rs` (Ajustes). Los ajustes ocupan el sitio de las vistas previas, que
+  mientras tanto no se leen.
 - Pasos de la etapa 3 que faltan: mezclador con más
   sonidos, pistas 1–6 y VOD de Twitch; información del directo y actividad (EventSub,
-  hará falta pedir más permisos a Twitch); fuente de navegador. En la ventana ya tienen
-  su sitio, con un texto que dice que llegan.
+  hará falta pedir más permisos a Twitch). En la ventana ya tienen su sitio, con un
+  texto que dice que llegan.
 
 ## Twitch
 
@@ -165,8 +186,11 @@ El plan por etapas y su estado están en `README.md`.
   transmitir en Twitch con la cuenta conectada, la ventana definitiva, escenas con los
   lienzos horizontal y vertical, mover y transformar con el ratón, y Spout2. Solo como
   carpeta comprimida.
-- 0.1.1: lo mismo, con instalador. Mientras se trabaja en la siguiente, la versión pasa a
-  ser `0.2.0-dev`.
+- 0.1.1: lo mismo, con instalador.
+- 0.1.2: las vistas previas por debajo de todo (los menús ya no quedan detrás),
+  transiciones (desvanecido y stinger con transparencia) y la fuente web para overlays.
+- Mientras se trabaja en la siguiente, la versión lleva `-dev` (por ejemplo
+  `0.1.3-dev`); la compilación no deja publicar una versión `-dev`.
 
 ## Publicar
 

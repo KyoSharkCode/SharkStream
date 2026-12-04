@@ -10,7 +10,7 @@ use eframe::egui::{self, Align, Layout, RichText, Ui};
 use serde_json::Value;
 
 use sharkstream::i18n::{tr, trf};
-use sharkstream::scenes::{Canvas, Kind, Layer, Placement};
+use sharkstream::scenes::{Canvas, Kind, Layer, Placement, BROWSER_HEIGHT, BROWSER_WIDTH};
 
 use super::{panel_frame, small, Notice, SharkStreamApp};
 use crate::engine::{Choice, Engine, HEIGHT, WIDTH};
@@ -32,6 +32,17 @@ pub struct PanelState {
     /// A floating menu asked for in the list: to add a source (no source) or
     /// for a source, and where.
     menu_request: Option<(Option<usize>, egui::Pos2)>,
+    /// The address and size of a web page being written, given to the engine
+    /// when the text is done (each change reloads the page).
+    web: Option<WebDraft>,
+}
+
+#[derive(Clone, PartialEq)]
+struct WebDraft {
+    index: usize,
+    url: String,
+    width: i64,
+    height: i64,
 }
 
 impl Default for PanelState {
@@ -42,6 +53,7 @@ impl Default for PanelState {
             placing: Canvas::Horizontal,
             options: HashMap::new(),
             menu_request: None,
+            web: None,
         }
     }
 }
@@ -51,6 +63,7 @@ impl PanelState {
         if self.selected != layer {
             self.selected = layer;
             self.options.clear();
+            self.web = None;
         }
     }
 }
@@ -69,6 +82,8 @@ enum Action {
     Place(usize, Canvas, Placement),
     Text(usize, &'static str, String),
     Flag(usize, &'static str, bool),
+    Number(usize, &'static str, i64),
+    Press(usize, &'static str),
     ChooseImage(usize),
     RefreshOptions,
 }
@@ -372,6 +387,7 @@ fn kind_symbol(kind: Kind) -> &'static str {
         Kind::Camera => "◉",
         Kind::Image => "▣",
         Kind::Spout => "✦",
+        Kind::Browser => "◍",
     }
 }
 
@@ -487,6 +503,17 @@ fn source_details(
             ));
             refresh(ui, actions);
         }
+        Kind::Browser => {
+            let number =
+                |key: &str, default: u32| layer.settings.get(key).and_then(Value::as_i64).unwrap_or(i64::from(default));
+            let saved = WebDraft {
+                index,
+                url: text("url"),
+                width: number("width", BROWSER_WIDTH),
+                height: number("height", BROWSER_HEIGHT),
+            };
+            web_page(ui, state, saved, actions);
+        }
         Kind::Image => {
             let file = text("file");
             let shown = std::path::Path::new(&file)
@@ -511,6 +538,64 @@ fn source_details(
     ));
     ui.add_space(4.0);
     placement(ui, layer, index, state, actions);
+}
+
+/// The address and size of a web page. They reach the engine when the text is
+/// done or the value is let go, since each change loads the page again.
+fn web_page(ui: &mut Ui, state: &mut PanelState, saved: WebDraft, actions: &mut Vec<Action>) {
+    let index = saved.index;
+    let draft = state.web.get_or_insert_with(|| saved.clone());
+    if draft.index != index {
+        *draft = saved.clone();
+    }
+
+    ui.label(small(tr("Enlace", "Link"), theme::TEXTO_SECUNDARIO));
+    let url = ui.add(egui::TextEdit::singleline(&mut draft.url).hint_text("https://…").desired_width(f32::INFINITY));
+    let url_done = !url.has_focus();
+    ui.label(small(
+        tr(
+            "Pega el enlace de tu overlay (alertas, chat, metas…). Su fondo transparente se respeta.",
+            "Paste the link of your overlay (alerts, chat, goals…). Its transparent background is kept.",
+        ),
+        theme::TEXTO_SECUNDARIO,
+    ));
+    ui.add_space(6.0);
+
+    ui.label(small(tr("Tamaño de la página", "Page size"), theme::TEXTO_SECUNDARIO));
+    let mut size_done = true;
+    ui.horizontal(|ui| {
+        for (value, end) in [(&mut draft.width, " ×"), (&mut draft.height, " px")] {
+            let response = ui.add(egui::DragValue::new(value).range(16..=4096).speed(2.0));
+            size_done &= !response.dragged() && !response.has_focus();
+            ui.label(small(end, theme::TEXTO_SECUNDARIO));
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        for (width, height) in [(1920, 1080), (1280, 720), (1080, 1920)] {
+            if widgets::text_button(ui, &format!("{width}×{height}"), theme::ACENTO).clicked() {
+                draft.width = width;
+                draft.height = height;
+            }
+        }
+    });
+    ui.add_space(4.0);
+    if widgets::text_button(ui, tr("Recargar la página", "Reload the page"), theme::ACENTO)
+        .on_hover_text(tr("Por si el overlay se quedó atascado.", "In case the overlay got stuck."))
+        .clicked()
+    {
+        actions.push(Action::Press(index, "refreshnocache"));
+    }
+
+    let draft = draft.clone();
+    if url_done && draft.url.trim() != saved.url {
+        actions.push(Action::Text(index, "url", draft.url.trim().to_string()));
+    }
+    if size_done && draft.width != saved.width {
+        actions.push(Action::Number(index, "width", draft.width));
+    }
+    if size_done && draft.height != saved.height {
+        actions.push(Action::Number(index, "height", draft.height));
+    }
 }
 
 /// A list to choose a text setting from `options`.
@@ -669,6 +754,8 @@ fn apply(engine: &Engine, stage: &mut Stage, state: &mut PanelState, action: Act
         Action::Place(index, canvas, placement) => stage.place(engine, index, canvas, placement),
         Action::Text(index, key, value) => stage.set_text(engine, index, key, &value),
         Action::Flag(index, key, value) => stage.set_flag(engine, index, key, value),
+        Action::Number(index, key, value) => stage.set_number(engine, index, key, value),
+        Action::Press(index, button) => stage.press(engine, index, button),
         Action::ChooseImage(index) => {
             if let Some(file) = pick_image() {
                 stage.set_text(engine, index, "file", &file);

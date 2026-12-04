@@ -7,7 +7,7 @@ use eframe::egui::{self, Align, Layout, RichText, Ui};
 
 use sharkstream::i18n::{tr, trf};
 use sharkstream::log;
-use sharkstream::settings::STREAM_BITRATES;
+use sharkstream::settings::{Transition, TransitionKind, STREAM_BITRATES};
 
 use super::live::Account;
 use super::{open_page, small, SharkStreamApp};
@@ -31,6 +31,7 @@ pub struct Lists {
 enum Change {
     Device(Sound, String),
     Bitrate(u32),
+    Transition(Transition),
 }
 
 impl SharkStreamApp {
@@ -54,6 +55,7 @@ impl SharkStreamApp {
                     ui.add_space(8.0);
                     ui.label(RichText::new(tr("Ajustes", "Settings")).font(theme::bold(theme::TAM_TITULO)));
                     self.sound_section(ui, &mut changes);
+                    self.transition_section(ui, &mut changes);
                     self.stream_section(ui, &mut changes);
                     self.account_section(ui);
                     ui.add_space(16.0);
@@ -62,6 +64,16 @@ impl SharkStreamApp {
         });
         for change in changes {
             self.apply(change);
+        }
+        // The engine makes the transition again (and loads the video) once the mouse lets go,
+        // not at every step of a slider.
+        let dragging = ui.ctx().input(|input| input.pointer.any_down());
+        if !dragging && self.transition_in_engine != self.settings.transition {
+            if let Ok(engine) = &self.engine {
+                engine.configure_transition(&self.settings.transition);
+            }
+            self.transition_in_engine = self.settings.transition.clone();
+            self.settings.save();
         }
     }
 
@@ -77,6 +89,11 @@ impl SharkStreamApp {
                 }
             }
             Change::Bitrate(kbps) => self.settings.stream_bitrate = kbps,
+            Change::Transition(transition) => {
+                // Saved and given to the engine by settings_page, once the mouse lets go.
+                self.settings.transition = transition;
+                return;
+            }
         }
         self.settings.save();
     }
@@ -111,6 +128,84 @@ impl SharkStreamApp {
             .clicked()
         {
             self.refresh_lists();
+        }
+    }
+
+    fn transition_section(&self, ui: &mut Ui, changes: &mut Vec<Change>) {
+        heading(ui, tr("Transiciones", "Transitions"));
+        let current = self.settings.transition.clone();
+        let mut chosen = current.clone();
+        row(ui, tr("Al cambiar de escena", "When the scene changes"), |ui| {
+            let name = |kind: TransitionKind| match kind {
+                TransitionKind::Cut => tr("Corte", "Cut"),
+                TransitionKind::Fade => tr("Desvanecido", "Fade"),
+                TransitionKind::Stinger => tr("Stinger (un vídeo)", "Stinger (a video)"),
+            };
+            egui::ComboBox::from_id_salt("transicion").width(300.0).selected_text(name(chosen.kind)).show_ui(
+                ui,
+                |ui| {
+                    for kind in [TransitionKind::Cut, TransitionKind::Fade, TransitionKind::Stinger] {
+                        ui.selectable_value(&mut chosen.kind, kind, name(kind));
+                    }
+                },
+            );
+        });
+        match chosen.kind {
+            TransitionKind::Cut => {}
+            TransitionKind::Fade => {
+                row(ui, tr("Duración", "Duration"), |ui| {
+                    ui.add(egui::Slider::new(&mut chosen.duration_ms, 100..=2000).suffix(" ms").step_by(50.0));
+                });
+            }
+            TransitionKind::Stinger => {
+                ui.label(small(
+                    tr(
+                        "Un vídeo con transparencia (.webm o .mov) que pasa por encima mientras la escena cambia debajo.",
+                        "A video with transparency (.webm or .mov) that plays on top while the scene changes underneath.",
+                    ),
+                    theme::TEXTO_SECUNDARIO,
+                ));
+                for (label, path, empty) in [
+                    (
+                        tr("Vídeo horizontal", "Horizontal video"),
+                        &mut chosen.stinger_h,
+                        tr("Ninguno todavía", "None yet"),
+                    ),
+                    (
+                        tr("Vídeo vertical", "Vertical video"),
+                        &mut chosen.stinger_v,
+                        tr("El mismo que el horizontal", "The same as the horizontal one"),
+                    ),
+                ] {
+                    row(ui, label, |ui| {
+                        let shown = std::path::Path::new(path.as_str())
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| empty.to_string());
+                        ui.add(egui::Label::new(small(shown, theme::TEXTO)).truncate());
+                        if widgets::text_button(ui, tr("Elegir…", "Choose…"), theme::ACENTO).clicked() {
+                            if let Some(file) = pick_video() {
+                                *path = file;
+                            }
+                        }
+                        if !path.is_empty()
+                            && widgets::text_button(ui, tr("Quitar", "Remove"), theme::TEXTO_SECUNDARIO).clicked()
+                        {
+                            path.clear();
+                        }
+                    });
+                }
+                row(ui, tr("Cambio de escena", "Scene change"), |ui| {
+                    ui.add(egui::DragValue::new(&mut chosen.point_ms).range(0..=10_000).speed(10.0).suffix(" ms"));
+                    ui.label(small(
+                        tr("desde que empieza el vídeo", "after the video starts"),
+                        theme::TEXTO_SECUNDARIO,
+                    ));
+                });
+            }
+        }
+        if chosen != current {
+            changes.push(Change::Transition(chosen));
         }
     }
 
@@ -293,4 +388,19 @@ fn choice_box(ui: &mut Ui, salt: &str, current: &str, default_name: &str, option
         }
     });
     (chosen != current).then_some(chosen)
+}
+
+/// Asks for a stinger video with the dialog of Windows.
+#[cfg(windows)]
+fn pick_video() -> Option<String> {
+    let file = rfd::FileDialog::new()
+        .set_title(tr("Elige el vídeo de la transición", "Choose the transition video"))
+        .add_filter(tr("Vídeos", "Videos"), &["webm", "mov", "mp4", "mkv"])
+        .pick_file()?;
+    Some(sharkstream::paths::for_engine(&file))
+}
+
+#[cfg(not(windows))]
+fn pick_video() -> Option<String> {
+    None
 }

@@ -43,8 +43,8 @@ respaldado por el OBS Project.**
 | 0. Cimientos | Motor fijado y compilado en GitHub, licencia y créditos | Hecha |
 | 1. Primer latido | La aplicación arranca el motor y muestra la pantalla en la vista previa | Hecha |
 | 2. Grabar y transmitir | Codificador de GPU, audio, grabación y directo en Twitch, con la cuenta conectada | Hecha (versión 0.1.0) |
-| 3. Escenas, fuentes y lienzo vertical | La ventana definitiva; escenas con fuentes de pantalla, ventana, juego, cámara e imagen; una escena, dos disposiciones (horizontal y vertical); mover con el ratón; mezclador con pistas y VOD de Twitch; información del directo y actividad; fuente de navegador | En curso: ventana nueva y lienzo vertical, en pruebas |
-| 4. Spout2 | Fuente propia para el avatar | En pruebas |
+| 3. Escenas, fuentes y lienzo vertical | La ventana definitiva; escenas con fuentes de pantalla, ventana, juego, cámara e imagen; una escena, dos disposiciones (horizontal y vertical); mover con el ratón; transiciones (desvanecido y stinger con transparencia); mezclador con pistas y VOD de Twitch; información del directo y actividad; fuente de navegador | En curso: ventana y lienzo vertical hechos (0.1.x); transiciones y fuente web en pruebas |
+| 4. Spout2 | Fuente propia para el avatar | Hecha (probada con el avatar de Kyo) |
 | 5. Directo vertical y cámara virtual | El directo de los dos lienzos a la vez y una cámara virtual para cada uno | Pendiente |
 | 6. Estreno | Instalador y entrada en el catálogo de SharkTools | En curso: instalador desde la 0.1.1 |
 
@@ -84,3 +84,6 @@ El motor es obra de Lain Bailey y de las personas que contribuyen a OBS Studio, 
 distribuye bajo la licencia GPL versión 2 o posterior. Sus textos legales están en
 `motor/obs-studio/COPYING` y `motor/obs-studio/AUTHORS`, y acompañan a cada copia
 compilada del motor.
+
+La fuente web usa el Chromium Embedded Framework (licencia BSD) y tres bibliotecas de Qt
+(LGPL 3.0), en las versiones ya compiladas que distribuye el proyecto del motor.
