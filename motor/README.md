@@ -31,10 +31,9 @@ escena, codificar, transmitir y grabar.
 | Filtros y transiciones | `obs-filters`, `obs-transitions` |
 | Codificadores | `obs-nvenc`, `obs-ffmpeg` (AMF y FFmpeg), `obs-qsv11`, `obs-x264` |
 | Salidas | `obs-outputs` (RTMP y grabación), `rtmp-services` |
-| Navegador | `obs-browser` (con CEF, que descarga la configuración) y `obs-frontend-api` (la pide, pero sin interfaz no hace nada) |
+| Navegador | `obs-browser` (con CEF y tres bibliotecas de Qt, que descarga la configuración) y `obs-frontend-api` (la pide, pero sin interfaz no hace nada) |
 
-Queda fuera la interfaz de OBS (y los paneles de navegador, que la necesitan), sus
-guiones, los VST y el hardware de captura profesional.
+Queda fuera la interfaz de OBS, sus guiones, los VST y el hardware de captura profesional.
 
 ## Compilar en Windows
 

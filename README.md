@@ -84,3 +84,6 @@ El motor es obra de Lain Bailey y de las personas que contribuyen a OBS Studio, 
 distribuye bajo la licencia GPL versión 2 o posterior. Sus textos legales están en
 `motor/obs-studio/COPYING` y `motor/obs-studio/AUTHORS`, y acompañan a cada copia
 compilada del motor.
+
+La fuente web usa el Chromium Embedded Framework (licencia BSD) y tres bibliotecas de Qt
+(LGPL 3.0), en las versiones ya compiladas que distribuye el proyecto del motor.

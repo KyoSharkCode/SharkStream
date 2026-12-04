@@ -103,9 +103,10 @@ El plan por etapas y su estado están en `README.md`.
   (`monitor_capture`), ventana (`window_capture`), juego (`game_capture`), cámara
   (`dshow_input`), imagen (`image_source`) y web (`browser_source`). Las opciones de
   cada una salen de las propiedades de su fuente (`ss_layer_options`).
-- Fuente web (`obs-browser`, con CEF): se compila con `ENABLE_BROWSER=ON` y
-  `ENABLE_BROWSER_PANELS=OFF` (los paneles necesitan Qt). Pide `obs-frontend-api.dll`,
-  que sin interfaz no hace nada. Va con aceleración de la tarjeta (`BrowserHWAccel` en
+- Fuente web (`obs-browser`, con CEF): se compila con `ENABLE_BROWSER=ON`. Su código
+  incluye Qt sin condiciones (solo lo usa para los paneles y las ayudas emergentes, que
+  aquí no aparecen), así que lleva `Qt6Core`, `Qt6Gui` y `Qt6Widgets.dll` en `bin\64bit`.
+  Pide `obs-frontend-api.dll`, que sin interfaz no hace nada. Va con aceleración de la tarjeta (`BrowserHWAccel` en
   los datos privados del motor, antes de cargar los módulos). Sus archivos (CEF y
   `obs-browser-page.exe`) van en `core/obs-browser`. Una página nueva mide 1920 × 1080 y
   el panel solo manda el enlace o el tamaño al terminar de escribirlos (cada cambio
