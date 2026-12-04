@@ -136,6 +136,9 @@ static int load_modules(const char *base_dir)
  * `detail` receives the code of obs_reset_video. */
 static bool make_vertical_canvas(uint32_t width, uint32_t height);
 void ss_spout_register(void);
+static void stop_previews(void);
+static void make_transitions(void);
+static void release_transitions(void);
 
 /* Starts the engine: the horizontal canvas is `width` x `height`, the vertical
  * one the other way round. */
@@ -187,6 +190,7 @@ int ss_engine_start(const char *locale, const char *config_dir, const char *base
 		blog(LOG_ERROR, "[sharkstream] the vertical canvas could not be made");
 		return SS_VIDEO_FAILED;
 	}
+	make_transitions();
 	return SS_OK;
 }
 
@@ -304,17 +308,23 @@ void *ss_scene_create(int canvas, const char *name)
 	return scene;
 }
 
-static obs_source_t *shown_scene(int canvas)
-{
-	if (canvas == SS_CANVAS_VERTICAL)
-		return vertical ? obs_canvas_get_channel(vertical, 0) : NULL;
-	return obs_get_output_source(0);
-}
+/* ---- Transitions ----
+ *
+ * Each canvas shows a transition (on its channel 0), and the transition shows
+ * the scene: changing scene starts the transition towards the new one. They
+ * are made here when the engine starts (a cut) and replaced by
+ * ss_transition_configure. */
 
-/* Puts the scene on its canvas: what its preview, recordings and streams show. */
-void ss_scene_show(int canvas, void *scene)
+/* Kinds of ss_transition_configure. */
+#define SS_TRANSITION_CUT 0
+#define SS_TRANSITION_FADE 1
+#define SS_TRANSITION_STINGER 2
+
+static obs_source_t *transitions[2];
+static uint32_t transition_duration = 300;
+
+static void put_on_canvas(int canvas, obs_source_t *source)
 {
-	obs_source_t *source = scene ? obs_scene_get_source(scene) : NULL;
 	if (canvas == SS_CANVAS_VERTICAL) {
 		if (vertical)
 			obs_canvas_set_channel(vertical, 0, source);
@@ -323,14 +333,108 @@ void ss_scene_show(int canvas, void *scene)
 	}
 }
 
-/* Gives the scene back (its layers must have been released). */
+/* A transition of `kind` for the canvas, the size of the canvas. */
+static obs_source_t *make_transition(int canvas, int kind, const char *stinger, uint32_t point_ms)
+{
+	const char *type = kind == SS_TRANSITION_STINGER ? "obs_stinger_transition"
+			   : kind == SS_TRANSITION_FADE  ? "fade_transition"
+							 : "cut_transition";
+	obs_data_t *settings = obs_data_create();
+	if (kind == SS_TRANSITION_STINGER) {
+		obs_data_set_string(settings, "path", stinger ? stinger : "");
+		/* The moment the scene changes under the video, in milliseconds. */
+		obs_data_set_int(settings, "tp_type", 0);
+		obs_data_set_int(settings, "transition_point", point_ms);
+		obs_data_set_bool(settings, "hw_decode", true);
+		obs_data_set_bool(settings, "preload", true);
+	}
+	obs_source_t *transition =
+		obs_source_create_private(type, canvas == SS_CANVAS_VERTICAL ? "Transición vertical" : "Transición", settings);
+	obs_data_release(settings);
+	if (!transition)
+		return NULL;
+
+	struct obs_video_info video;
+	if (canvas_video_info(canvas, &video))
+		obs_transition_set_size(transition, video.base_width, video.base_height);
+	obs_transition_set_alignment(transition, OBS_ALIGN_CENTER);
+	obs_transition_set_scale_type(transition, OBS_TRANSITION_SCALE_ASPECT);
+	return transition;
+}
+
+static void make_transitions(void)
+{
+	for (int canvas = 0; canvas < 2; canvas++) {
+		transitions[canvas] = make_transition(canvas, SS_TRANSITION_CUT, NULL, 0);
+		put_on_canvas(canvas, transitions[canvas]);
+	}
+}
+
+static void release_transitions(void)
+{
+	for (int canvas = 0; canvas < 2; canvas++) {
+		put_on_canvas(canvas, NULL);
+		if (transitions[canvas]) {
+			obs_transition_set(transitions[canvas], NULL);
+			obs_source_release(transitions[canvas]);
+			transitions[canvas] = NULL;
+		}
+	}
+}
+
+/* Changes the transition of both canvases: a cut, a fade of `duration_ms`, or
+ * the stinger videos (`stinger_v` empty: the vertical canvas uses `stinger_h`
+ * too) changing the scene at `point_ms`. Returns false if one could not be
+ * made (the old one stays). */
+bool ss_transition_configure(int kind, uint32_t duration_ms, const char *stinger_h, const char *stinger_v,
+			     uint32_t point_ms)
+{
+	bool done = true;
+	transition_duration = duration_ms ? duration_ms : 300;
+	for (int canvas = 0; canvas < 2; canvas++) {
+		const char *stinger = canvas == SS_CANVAS_VERTICAL && stinger_v && stinger_v[0] ? stinger_v : stinger_h;
+		obs_source_t *transition = make_transition(canvas, kind, stinger, point_ms);
+		if (!transition) {
+			done = false;
+			continue;
+		}
+		/* The new one starts showing what the old one shows. */
+		obs_source_t *shown = transitions[canvas] ? obs_transition_get_active_source(transitions[canvas]) : NULL;
+		obs_transition_set(transition, shown);
+		obs_source_release(shown);
+		put_on_canvas(canvas, transition);
+		if (transitions[canvas]) {
+			obs_transition_set(transitions[canvas], NULL);
+			obs_source_release(transitions[canvas]);
+		}
+		transitions[canvas] = transition;
+	}
+	return done;
+}
+
+/* Puts the scene on its canvas, through its transition: what its preview,
+ * recordings and streams show. With `instant`, without the transition (the
+ * first scene, or none). */
+void ss_scene_show(int canvas, void *scene, bool instant)
+{
+	obs_source_t *source = scene ? obs_scene_get_source(scene) : NULL;
+	obs_source_t *transition = transitions[canvas];
+	if (!transition) {
+		put_on_canvas(canvas, source);
+		return;
+	}
+	if (instant || !source)
+		obs_transition_set(transition, source);
+	else
+		obs_transition_start(transition, OBS_TRANSITION_MODE_AUTO, transition_duration, source);
+}
+
+/* Gives the scene back (its layers must have been released). The transition
+ * keeps its own reference while it still shows it. */
 void ss_scene_destroy(int canvas, void *scene)
 {
+	(void)canvas;
 	obs_source_t *source = obs_scene_get_source(scene);
-	obs_source_t *shown = shown_scene(canvas);
-	if (shown == source)
-		ss_scene_show(canvas, NULL);
-	obs_source_release(shown);
 	obs_source_remove(source);
 	obs_scene_release(scene);
 }
@@ -1007,10 +1111,12 @@ static void release_stream(void)
 void ss_engine_stop(void)
 {
 	/* What uses the picture and the sound goes first. */
+	stop_previews();
 	release_stream();
 	release_recording();
 	stop_audio();
 	/* The scenes were given back by the application already. */
+	release_transitions();
 	obs_set_output_source(0, NULL);
 	if (vertical) {
 		obs_canvas_set_channel(vertical, 0, NULL);
@@ -1031,149 +1137,212 @@ void ss_engine_stop(void)
 
 /* ---- Previews ----
  *
- * A preview is a display of the engine drawing one canvas on a window of the
- * application, plus the box of the chosen source, which the application
- * updates while it is moved (from its thread) and the engine draws (from its
- * own). The box is kept in atomic values, like the sound peaks: at worst one
- * frame mixes an old corner with a new one. */
+ * The application paints each canvas itself, as one more picture of its window
+ * (so its menus and lists can go over it). For that, after each frame the
+ * engine draws every canvas the application asks for into a texture of the size
+ * of its preview, copies it to memory through a staging surface (the one of the
+ * frame before, so the graphics card never waits) and leaves it for the
+ * application, which takes it with ss_preview_frame. Half the frames are
+ * skipped: 30 pictures a second are plenty for a preview. */
 
-#define SS_BOX_SHOWN 1
-#define SS_BOX_HANDLES 2
+#define SS_CANVAS_COUNT 2
 
-struct preview {
-	obs_display_t *display;
-	int canvas;
-	/* SS_BOX_SHOWN and SS_BOX_HANDLES (not on a locked source). */
-	volatile long box_flags;
-	/* The box of the chosen source, in pixels of the canvas: the bits of four
-	 * floats. */
-	volatile long box[4];
+struct reader {
+	/* The size the application wants (0: not now), set from its thread. */
+	volatile long want_width;
+	volatile long want_height;
+	/* Graphics thread only. */
+	gs_texrender_t *texrender;
+	gs_stagesurf_t *stage[2];
+	bool staged[2];
+	int next;
+	uint32_t width;
+	uint32_t height;
+	/* The last picture, RGBA, guarded by `lock` (a spin lock: the copies are
+	 * short). */
+	volatile long lock;
+	uint8_t *frame;
+	size_t frame_size;
+	uint32_t frame_width;
+	uint32_t frame_height;
+	volatile long frame_id;
 };
 
-/* Fills a rectangle in pixels of the canvas with the current solid colour. */
-static void fill_rect(float x, float y, float cx, float cy)
+static struct reader readers[SS_CANVAS_COUNT];
+static uint32_t reader_ticks;
+static bool readers_started;
+
+static void lock_reader(struct reader *reader)
 {
-	if (cx <= 0.0f || cy <= 0.0f)
-		return;
-	gs_matrix_push();
-	gs_matrix_translate3f(x, y, 0.0f);
-	gs_draw_quadf(NULL, 0, cx, cy);
-	gs_matrix_pop();
+	while (!os_atomic_compare_swap_long(&reader->lock, 0, 1))
+		;
 }
 
-/* The box of the chosen source: a thin frame in the colour of the brand, with
- * a square at each corner. `pixel` is the size of a pixel of the screen in
- * pixels of the canvas. */
-static void draw_box(const float box[4], bool handles, float pixel)
+static void unlock_reader(struct reader *reader)
 {
-	gs_effect_t *solid = obs_get_base_effect(OBS_EFFECT_SOLID);
-	gs_eparam_t *color = gs_effect_get_param_by_name(solid, "color");
-	struct vec4 accent;
-	/* #4FC3D1, the accent of the theme. */
-	vec4_set(&accent, 0x4F / 255.0f, 0xC3 / 255.0f, 0xD1 / 255.0f, 1.0f);
+	os_atomic_set_long(&reader->lock, 0);
+}
 
-	float x0 = box[0], y0 = box[1], x1 = box[2], y1 = box[3];
-	float line = 2.0f * pixel;
-	float handle = 9.0f * pixel;
-
-	gs_effect_set_vec4(color, &accent);
-	while (gs_effect_loop(solid, "Solid")) {
-		fill_rect(x0 - line / 2, y0 - line / 2, x1 - x0 + line, line);
-		fill_rect(x0 - line / 2, y1 - line / 2, x1 - x0 + line, line);
-		fill_rect(x0 - line / 2, y0 - line / 2, line, y1 - y0 + line);
-		fill_rect(x1 - line / 2, y0 - line / 2, line, y1 - y0 + line);
-		if (handles) {
-			float corners[4][2] = {{x0, y0}, {x1, y0}, {x0, y1}, {x1, y1}};
-			for (int i = 0; i < 4; i++)
-				fill_rect(corners[i][0] - handle / 2, corners[i][1] - handle / 2, handle, handle);
-		}
+static void drop_reader_surfaces(struct reader *reader)
+{
+	if (reader->texrender) {
+		gs_texrender_destroy(reader->texrender);
+		reader->texrender = NULL;
 	}
+	for (int i = 0; i < 2; i++) {
+		if (reader->stage[i]) {
+			gs_stagesurface_destroy(reader->stage[i]);
+			reader->stage[i] = NULL;
+		}
+		reader->staged[i] = false;
+	}
+	reader->width = reader->height = 0;
 }
 
-/* Draws a canvas inside its preview, as large as it fits and centred, and the
- * box of the chosen source over it. */
-static void draw_preview(void *param, uint32_t cx, uint32_t cy)
+/* Copies the picture staged the frame before into the memory of the reader. */
+static void take_staged(struct reader *reader)
 {
-	struct preview *preview = param;
-	struct obs_video_info video;
+	int previous = 1 - reader->next;
+	if (!reader->staged[previous])
+		return;
+	uint8_t *data;
+	uint32_t linesize;
+	if (!gs_stagesurface_map(reader->stage[previous], &data, &linesize))
+		return;
+	size_t row = (size_t)reader->width * 4;
+	size_t size = row * reader->height;
+	lock_reader(reader);
+	if (reader->frame_size < size) {
+		bfree(reader->frame);
+		reader->frame = bmalloc(size);
+		reader->frame_size = size;
+	}
+	for (uint32_t y = 0; y < reader->height; y++)
+		memcpy(reader->frame + row * y, data + (size_t)linesize * y, row);
+	reader->frame_width = reader->width;
+	reader->frame_height = reader->height;
+	os_atomic_inc_long(&reader->frame_id);
+	unlock_reader(reader);
+	gs_stagesurface_unmap(reader->stage[previous]);
+}
 
-	if (!canvas_video_info(preview->canvas, &video) || !video.base_width || !video.base_height || !cx || !cy)
+/* Draws the canvas into the texture of the reader and stages it. */
+static void draw_reader(struct reader *reader, int canvas)
+{
+	struct obs_video_info video;
+	if (!canvas_video_info(canvas, &video) || !video.base_width || !video.base_height)
 		return;
 
-	float scale_x = (float)cx / (float)video.base_width;
-	float scale_y = (float)cy / (float)video.base_height;
-	float scale = scale_x < scale_y ? scale_x : scale_y;
-	int width = (int)((float)video.base_width * scale);
-	int height = (int)((float)video.base_height * scale);
-	int x = ((int)cx - width) / 2;
-	int y = ((int)cy - height) / 2;
-
-	gs_viewport_push();
-	gs_projection_push();
+	gs_texrender_reset(reader->texrender);
+	if (!gs_texrender_begin(reader->texrender, reader->width, reader->height))
+		return;
+	struct vec4 black;
+	vec4_zero(&black);
+	gs_clear(GS_CLEAR_COLOR, &black, 0.0f, 0);
 	gs_ortho(0.0f, (float)video.base_width, 0.0f, (float)video.base_height, -100.0f, 100.0f);
-	gs_set_viewport(x, y, width, height);
-	if (preview->canvas == SS_CANVAS_VERTICAL)
+	gs_blend_state_push();
+	gs_blend_function(GS_BLEND_ONE, GS_BLEND_ZERO);
+	if (canvas == SS_CANVAS_VERTICAL)
 		obs_render_canvas_texture_src_color_only(vertical);
 	else
 		obs_render_main_texture_src_color_only();
+	gs_blend_state_pop();
+	gs_texrender_end(reader->texrender);
 
-	long flags = os_atomic_load_long(&preview->box_flags);
-	bool has_box = (flags & SS_BOX_SHOWN) != 0;
-	bool handles = (flags & SS_BOX_HANDLES) != 0;
-	float box[4];
-	for (int i = 0; i < 4; i++)
-		box[i] = load_peak(&preview->box[i]);
-	if (has_box && scale > 0.0f)
-		draw_box(box, handles, 1.0f / scale);
-
-	gs_projection_pop();
-	gs_viewport_pop();
+	gs_stage_texture(reader->stage[reader->next], gs_texrender_get_texture(reader->texrender));
+	reader->staged[reader->next] = true;
+	reader->next = 1 - reader->next;
 }
 
-/* A preview of the canvas `canvas` that the engine draws on the window
- * `hwnd`. `background` is 0xAABBGGRR. Returns NULL if it could not be created. */
-void *ss_preview_create(void *hwnd, uint32_t cx, uint32_t cy, uint32_t background, int canvas)
+/* After each frame of the engine (graphics thread). */
+static void on_rendered(void *param)
 {
-	struct gs_init_data data = {0};
-	data.window.hwnd = hwnd;
-	data.cx = cx;
-	data.cy = cy;
-	data.format = GS_BGRA;
-	data.zsformat = GS_ZS_NONE;
-
-	struct preview *preview = bzalloc(sizeof(*preview));
-	preview->canvas = canvas;
-	preview->display = obs_display_create(&data, background);
-	if (!preview->display) {
-		bfree(preview);
-		return NULL;
+	(void)param;
+	if (reader_ticks++ % 2)
+		return;
+	for (int canvas = 0; canvas < SS_CANVAS_COUNT; canvas++) {
+		struct reader *reader = &readers[canvas];
+		uint32_t width = (uint32_t)os_atomic_load_long(&reader->want_width);
+		uint32_t height = (uint32_t)os_atomic_load_long(&reader->want_height);
+		if (!width || !height) {
+			if (reader->texrender)
+				drop_reader_surfaces(reader);
+			continue;
+		}
+		if (width != reader->width || height != reader->height || !reader->texrender) {
+			drop_reader_surfaces(reader);
+			reader->texrender = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+			reader->stage[0] = gs_stagesurface_create(width, height, GS_RGBA);
+			reader->stage[1] = gs_stagesurface_create(width, height, GS_RGBA);
+			reader->width = width;
+			reader->height = height;
+			reader->next = 0;
+			if (!reader->texrender || !reader->stage[0] || !reader->stage[1]) {
+				drop_reader_surfaces(reader);
+				continue;
+			}
+		}
+		take_staged(reader);
+		draw_reader(reader, canvas);
 	}
-
-	obs_display_add_draw_callback(preview->display, draw_preview, preview);
-	return preview;
 }
 
-void ss_preview_resize(void *handle, uint32_t cx, uint32_t cy)
+static void start_previews(void)
 {
-	struct preview *preview = handle;
-	obs_display_resize(preview->display, cx, cy);
+	if (!readers_started) {
+		obs_add_main_rendered_callback(on_rendered, NULL);
+		readers_started = true;
+	}
 }
 
-/* The box of the chosen source (in pixels of the canvas), or none. */
-void ss_preview_set_box(void *handle, bool show, bool handles, float x0, float y0, float x1, float y1)
+static void stop_previews(void)
 {
-	struct preview *preview = handle;
-	store_peak(&preview->box[0], x0);
-	store_peak(&preview->box[1], y0);
-	store_peak(&preview->box[2], x1);
-	store_peak(&preview->box[3], y1);
-	os_atomic_set_long(&preview->box_flags, (show ? SS_BOX_SHOWN : 0) | (handles ? SS_BOX_HANDLES : 0));
+	if (!readers_started)
+		return;
+	obs_remove_main_rendered_callback(on_rendered, NULL);
+	readers_started = false;
+	obs_enter_graphics();
+	for (int canvas = 0; canvas < SS_CANVAS_COUNT; canvas++)
+		drop_reader_surfaces(&readers[canvas]);
+	obs_leave_graphics();
+	for (int canvas = 0; canvas < SS_CANVAS_COUNT; canvas++) {
+		bfree(readers[canvas].frame);
+		memset(&readers[canvas], 0, sizeof(readers[canvas]));
+	}
 }
 
-void ss_preview_destroy(void *handle)
+/* The size, in pixels, of the preview of a canvas (0 x 0: none now). */
+void ss_preview_request(int canvas, uint32_t width, uint32_t height)
 {
-	struct preview *preview = handle;
-	obs_display_remove_draw_callback(preview->display, draw_preview, preview);
-	obs_display_destroy(preview->display);
-	bfree(preview);
+	if (canvas < 0 || canvas >= SS_CANVAS_COUNT)
+		return;
+	start_previews();
+	os_atomic_set_long(&readers[canvas].want_width, (long)width);
+	os_atomic_set_long(&readers[canvas].want_height, (long)height);
+}
+
+/* The last picture of a canvas, if it is newer than `seen`: RGBA, copied into
+ * `out` (`capacity` bytes) with its size in `width` and `height`. Returns its
+ * number (the same `seen` if there is nothing new, or if it does not fit). */
+long ss_preview_frame(int canvas, long seen, uint8_t *out, size_t capacity, uint32_t *width, uint32_t *height)
+{
+	if (canvas < 0 || canvas >= SS_CANVAS_COUNT)
+		return seen;
+	struct reader *reader = &readers[canvas];
+	if (os_atomic_load_long(&reader->frame_id) == seen)
+		return seen;
+	lock_reader(reader);
+	long id = os_atomic_load_long(&reader->frame_id);
+	size_t size = (size_t)reader->frame_width * reader->frame_height * 4;
+	if (reader->frame && size && size <= capacity) {
+		memcpy(out, reader->frame, size);
+		*width = reader->frame_width;
+		*height = reader->frame_height;
+	} else {
+		*width = reader->frame_width;
+		*height = reader->frame_height;
+		id = seen;
+	}
+	unlock_reader(reader);
+	return id;
 }

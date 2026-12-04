@@ -26,6 +26,46 @@ pub struct Settings {
     pub microphone_volume: f32,
     /// The canvas recorded: the vertical one instead of the horizontal one.
     pub record_vertical: bool,
+    /// How the scenes change.
+    pub transition: Transition,
+}
+
+/// How a scene gives way to the next one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransitionKind {
+    /// At once.
+    Cut,
+    /// One fades into the other.
+    Fade,
+    /// A video plays over both and the scene changes under it.
+    Stinger,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Transition {
+    pub kind: TransitionKind,
+    /// How long a fade lasts, in milliseconds.
+    pub duration_ms: u32,
+    /// The stinger videos (with transparency: .webm or .mov) for each canvas;
+    /// without a vertical one, the vertical canvas uses the horizontal one.
+    pub stinger_h: String,
+    pub stinger_v: String,
+    /// When, in the video, the scene changes under it, in milliseconds.
+    pub point_ms: u32,
+}
+
+impl Default for Transition {
+    fn default() -> Self {
+        Transition {
+            kind: TransitionKind::Fade,
+            duration_ms: 300,
+            stinger_h: String::new(),
+            stinger_v: String::new(),
+            point_ms: 500,
+        }
+    }
 }
 
 impl Default for Settings {
@@ -38,6 +78,7 @@ impl Default for Settings {
             desktop_volume: 0.0,
             microphone_volume: 0.0,
             record_vertical: false,
+            transition: Transition::default(),
         }
     }
 }
@@ -91,6 +132,14 @@ mod tests {
         assert_eq!(settings.monitor, "pantalla-2");
         assert_eq!(settings.stream_bitrate, 6000);
         assert_eq!(settings.desktop_device, "");
+    }
+
+    #[test]
+    fn the_transition_is_kept() {
+        let settings = Settings::parse(r#"{"transition": {"kind": "stinger", "stinger_h": "C:/olas.webm"}}"#);
+        assert_eq!(settings.transition.kind, TransitionKind::Stinger);
+        assert_eq!(settings.transition.stinger_h, "C:/olas.webm");
+        assert_eq!(settings.transition.duration_ms, 300);
     }
 
     #[test]

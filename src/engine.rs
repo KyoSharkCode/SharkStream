@@ -323,7 +323,14 @@ mod bridge {
         pub fn ss_engine_version() -> *const c_char;
         pub fn ss_type_exists(kind: *const c_char) -> bool;
         pub fn ss_scene_create(canvas: c_int, name: *const c_char) -> *mut c_void;
-        pub fn ss_scene_show(canvas: c_int, scene: *mut c_void);
+        pub fn ss_scene_show(canvas: c_int, scene: *mut c_void, instant: bool);
+        pub fn ss_transition_configure(
+            kind: c_int,
+            duration_ms: u32,
+            stinger_h: *const c_char,
+            stinger_v: *const c_char,
+            point_ms: u32,
+        ) -> bool;
         pub fn ss_scene_destroy(canvas: c_int, scene: *mut c_void);
         pub fn ss_source_create(kind: *const c_char, name: *const c_char, settings_json: *const c_char) -> *mut c_void;
         pub fn ss_source_release(source: *mut c_void);
@@ -369,15 +376,17 @@ mod bridge {
         pub fn ss_recording_stop();
         pub fn ss_recording_active() -> bool;
         pub fn ss_recording_result(error: *mut *const c_char) -> c_int;
-        pub fn ss_preview_create(hwnd: *mut c_void, cx: u32, cy: u32, background: u32, canvas: c_int) -> *mut c_void;
-        pub fn ss_preview_resize(preview: *mut c_void, cx: u32, cy: u32);
-        pub fn ss_preview_set_box(preview: *mut c_void, show: bool, handles: bool, x0: f32, y0: f32, x1: f32, y1: f32);
-        pub fn ss_preview_destroy(preview: *mut c_void);
+        pub fn ss_preview_request(canvas: c_int, width: u32, height: u32);
+        pub fn ss_preview_frame(
+            canvas: c_int,
+            seen: std::ffi::c_long,
+            out: *mut u8,
+            capacity: usize,
+            width: *mut u32,
+            height: *mut u32,
+        ) -> std::ffi::c_long;
     }
 }
-
-#[cfg(windows)]
-pub use bridge::{ss_preview_create, ss_preview_destroy, ss_preview_resize, ss_preview_set_box};
 
 /// What libobs logs goes to the log of SharkStream.
 #[cfg(windows)]
@@ -475,10 +484,39 @@ impl Engine {
         (!scene.is_null()).then_some(SceneHandle(scene))
     }
 
-    /// Puts `scene` on its canvas (nothing, with `None`).
-    pub fn show_scene(&self, canvas: Canvas, scene: Option<SceneHandle>) {
+    /// Puts `scene` on its canvas (nothing, with `None`): through the
+    /// transition, or at once with `instant`.
+    pub fn show_scene(&self, canvas: Canvas, scene: Option<SceneHandle>, instant: bool) {
         // SAFETY: a scene of this engine and canvas, or null.
-        unsafe { bridge::ss_scene_show(canvas.index(), scene.map_or(std::ptr::null_mut(), |scene| scene.0)) };
+        unsafe { bridge::ss_scene_show(canvas.index(), scene.map_or(std::ptr::null_mut(), |scene| scene.0), instant) };
+    }
+
+    /// Changes the transition between scenes, on both canvases.
+    pub fn configure_transition(&self, transition: &sharkstream::settings::Transition) -> bool {
+        use sharkstream::settings::TransitionKind;
+        let kind = match transition.kind {
+            TransitionKind::Cut => 0,
+            TransitionKind::Fade => 1,
+            // Without a video yet, a stinger is a cut.
+            TransitionKind::Stinger if transition.stinger_h.is_empty() => 0,
+            TransitionKind::Stinger => 2,
+        };
+        let (horizontal, vertical) = (text(&transition.stinger_h), text(&transition.stinger_v));
+        // SAFETY: the engine is running; the texts live during the call.
+        let done = unsafe {
+            bridge::ss_transition_configure(
+                kind,
+                transition.duration_ms,
+                horizontal.as_ptr(),
+                vertical.as_ptr(),
+                transition.point_ms,
+            )
+        };
+        log::info(&format!("Transición: {:?}", transition.kind));
+        if !done {
+            log::error("No se pudo preparar la transición");
+        }
+        done
     }
 
     /// Gives the scene back; its layers must have been released.
@@ -589,6 +627,34 @@ impl Engine {
             )
         };
         choices
+    }
+
+    /// Asks the engine for the pictures of `canvas` at `width` x `height` pixels
+    /// (0 x 0: none).
+    pub fn preview_request(&self, canvas: Canvas, width: u32, height: u32) {
+        // SAFETY: the engine is running.
+        unsafe { bridge::ss_preview_request(canvas.index(), width, height) };
+    }
+
+    /// The last picture of `canvas` (RGBA), if newer than `seen`: copied into
+    /// `pixels`, its number left in `seen`, and its size returned.
+    pub fn preview_frame(&self, canvas: Canvas, seen: &mut i64, pixels: &mut Vec<u8>) -> Option<(u32, u32)> {
+        let (mut width, mut height) = (0u32, 0u32);
+        let last = *seen as std::ffi::c_long;
+        // SAFETY: the engine is running; `pixels` has the capacity given.
+        let id = unsafe {
+            bridge::ss_preview_frame(canvas.index(), last, pixels.as_mut_ptr(), pixels.len(), &mut width, &mut height)
+        };
+        if id == last {
+            // Nothing new; or the picture did not fit, and the next call will have room.
+            let needed = width as usize * height as usize * 4;
+            if needed > pixels.len() {
+                pixels.resize(needed, 0);
+            }
+            return None;
+        }
+        *seen = id as i64;
+        Some((width, height))
     }
 
     /// The size of the picture of the source, in pixels (0 while it has none).
@@ -883,7 +949,11 @@ impl Engine {
         None
     }
 
-    pub fn show_scene(&self, _canvas: Canvas, _scene: Option<SceneHandle>) {}
+    pub fn show_scene(&self, _canvas: Canvas, _scene: Option<SceneHandle>, _instant: bool) {}
+
+    pub fn configure_transition(&self, _transition: &sharkstream::settings::Transition) -> bool {
+        true
+    }
 
     pub fn destroy_scene(&self, _canvas: Canvas, _scene: SceneHandle) {}
 
@@ -921,6 +991,12 @@ impl Engine {
 
     pub fn source_size(&self, _source: SourceHandle) -> (u32, u32) {
         (0, 0)
+    }
+
+    pub fn preview_request(&self, _canvas: Canvas, _width: u32, _height: u32) {}
+
+    pub fn preview_frame(&self, _canvas: Canvas, _seen: &mut i64, _pixels: &mut Vec<u8>) -> Option<(u32, u32)> {
+        None
     }
 
     pub fn performance(&self) -> Performance {

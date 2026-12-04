@@ -1,10 +1,8 @@
 //! Choosing, moving and resizing sources with the mouse, right on each
 //! preview.
 //!
-//! The previews are windows of their own that let the mouse through to the
-//! interface, so the interface sees the pointer over them; the box of the
-//! chosen source is drawn by the engine (`ss_preview_set_box`), since nothing
-//! of the interface can be painted over a preview.
+//! The previews are pictures the window paints (see `paint_canvas`), so the
+//! mouse over them and the box of the chosen source are the window's own.
 //!
 //! A click chooses the source under the pointer (the one in front); dragging it
 //! moves it, snapping to the edges and the centre of the canvas; dragging a
@@ -18,6 +16,7 @@ use sharkstream::scenes::{Canvas, Placement, Transform};
 use super::SharkStreamApp;
 use crate::engine::{HEIGHT, WIDTH};
 use crate::stage::Stage;
+use crate::theme;
 
 /// How close to a corner or a guide the pointer has to be, in pixels of the
 /// screen.
@@ -148,7 +147,9 @@ fn moved(start: CanvasRect, dx: f32, dy: f32, canvas: Canvas, reach: f32) -> Can
 impl SharkStreamApp {
     /// The mouse over the preview of `canvas`, shown at `rect`.
     pub(super) fn edit_canvas(&mut self, ui: &mut Ui, canvas: Canvas, rect: Rect) {
-        let (Some(stage), Ok(engine)) = (&mut self.stage, &self.engine) else { return };
+        let (Some(stage), Ok(engine)) = (&mut self.stage, &self.engine) else {
+            return;
+        };
         let (width, height) = canvas_size(canvas);
         if rect.width() < 2.0 || rect.height() < 2.0 {
             return;
@@ -253,17 +254,27 @@ impl SharkStreamApp {
 
         // The box of the chosen source, drawn by the engine.
         let chosen = chosen_here.map(|index| (picture_of(stage, index), !stage.layers()[index].locked));
-        self.show_box(canvas, chosen);
+        paint_box(ui, rect, canvas, chosen);
         if let Some((index, at)) = menu {
             self.open_source_menu(ui.ctx(), at, super::menus::Target { index, canvas });
         }
     }
+}
 
-    #[cfg_attr(not(windows), allow(unused_variables))]
-    fn show_box(&mut self, canvas: Canvas, chosen: Option<(CanvasRect, bool)>) {
-        #[cfg(windows)]
-        if let Some(preview) = &mut self.previews[canvas.index() as usize] {
-            preview.set_box(chosen);
+/// The box of the chosen source over the preview at `rect`: a thin frame in the
+/// colour of the brand, with a square at each corner when it can be moved.
+fn paint_box(ui: &Ui, rect: Rect, canvas: Canvas, chosen: Option<(CanvasRect, bool)>) {
+    let Some((picture, handles)) = chosen else { return };
+    let (width, height) = canvas_size(canvas);
+    let to_screen =
+        |x: f32, y: f32| pos2(rect.left() + x / width * rect.width(), rect.top() + y / height * rect.height());
+    let frame = Rect::from_min_max(to_screen(picture[0], picture[1]), to_screen(picture[2], picture[3]));
+    let painter = ui.painter_at(rect.expand(6.0));
+    painter.rect_stroke(frame, 0.0, egui::Stroke::new(2.0, theme::ACENTO), egui::StrokeKind::Middle);
+    if handles {
+        for corner in [frame.left_top(), frame.right_top(), frame.left_bottom(), frame.right_bottom()] {
+            let square = Rect::from_center_size(corner, egui::vec2(9.0, 9.0));
+            painter.rect(square, 1.0, theme::TEXTO, egui::Stroke::new(1.5, theme::ACENTO), egui::StrokeKind::Inside);
         }
     }
 }

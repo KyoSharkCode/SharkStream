@@ -52,7 +52,7 @@ impl Stage {
                 stage.fill_defaults(engine, scene, layer);
             }
         }
-        stage.show_current(engine);
+        stage.show_current(engine, true);
         stage
     }
 
@@ -65,7 +65,7 @@ impl Stage {
     /// Gives every scene back to the engine (before it shuts down).
     pub fn release(&mut self, engine: &Engine) {
         for canvas in Canvas::BOTH {
-            engine.show_scene(canvas, None);
+            engine.show_scene(canvas, None, true);
         }
         for built in self.built.drain(..) {
             release_built(engine, built);
@@ -95,17 +95,18 @@ impl Stage {
         self.collection.current
     }
 
-    fn show_current(&self, engine: &Engine) {
+    /// Shows the current scene: through the transition, or at once.
+    fn show_current(&self, engine: &Engine, instant: bool) {
         let built = self.built.get(self.collection.current);
         for canvas in Canvas::BOTH {
-            engine.show_scene(canvas, built.and_then(|built| built.scenes[slot(canvas)]));
+            engine.show_scene(canvas, built.and_then(|built| built.scenes[slot(canvas)]), instant);
         }
     }
 
     pub fn select_scene(&mut self, engine: &Engine, index: usize) {
         if index < self.collection.scenes.len() && index != self.collection.current {
             self.collection.current = index;
-            self.show_current(engine);
+            self.show_current(engine, false);
             self.changed();
         }
     }
@@ -131,7 +132,7 @@ impl Stage {
             self.collection.current -= 1;
         }
         // The new current scene goes on the canvases before the old one goes.
-        self.show_current(engine);
+        self.show_current(engine, false);
         release_built(engine, built);
         self.changed();
     }
@@ -259,13 +260,17 @@ impl Stage {
 
     /// Places a source on one canvas.
     pub fn place(&mut self, engine: &Engine, index: usize, canvas: Canvas, placement: Placement) {
-        let Some(transform) = self.layers().get(index).map(|layer| layer.transform(canvas)) else { return };
+        let Some(transform) = self.layers().get(index).map(|layer| layer.transform(canvas)) else {
+            return;
+        };
         self.arrange(engine, index, canvas, placement, transform);
     }
 
     /// Turns, mirrors or stretches a source on one canvas.
     pub fn set_transform(&mut self, engine: &Engine, index: usize, canvas: Canvas, transform: Transform) {
-        let Some(placement) = self.layers().get(index).map(|layer| layer.placement(canvas)) else { return };
+        let Some(placement) = self.layers().get(index).map(|layer| layer.placement(canvas)) else {
+            return;
+        };
         self.arrange(engine, index, canvas, placement, transform);
     }
 
@@ -329,7 +334,9 @@ impl Stage {
 
     /// Keeps in the description the settings as the engine has them.
     fn read_settings(&mut self, engine: &Engine, scene: usize, index: usize) {
-        let Some(source) = self.built[scene].sources[index].source else { return };
+        let Some(source) = self.built[scene].sources[index].source else {
+            return;
+        };
         let settings = engine.source_settings(source);
         if settings.is_object() {
             self.collection.scenes[scene].layers[index].settings = settings;
@@ -347,7 +354,9 @@ impl Stage {
             _ => return,
         };
         let chosen = layer.settings.get(key).and_then(Value::as_str).is_some_and(|value| !value.is_empty());
-        let Some(source) = self.built[scene].sources[index].source else { return };
+        let Some(source) = self.built[scene].sources[index].source else {
+            return;
+        };
         if chosen {
             return;
         }

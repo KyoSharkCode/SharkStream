@@ -35,8 +35,6 @@ use sharkstream::twitch::Twitch;
 use sharkstream::{log, paths};
 
 use crate::engine::{Encoder, Engine, EngineError, Performance, Sound, FPS, HEIGHT, WIDTH};
-#[cfg(windows)]
-use crate::preview::{Area, Preview};
 use crate::stage::Stage;
 use crate::theme;
 use crate::widgets::{self, ButtonKind};
@@ -82,6 +80,16 @@ enum Notice {
     Failed(String),
 }
 
+/// The picture of a canvas: the texture the window paints and the memory the
+/// engine copies each new picture into.
+#[derive(Default)]
+struct CanvasView {
+    texture: Option<egui::TextureHandle>,
+    /// The number of the last picture taken.
+    seen: i64,
+    pixels: Vec<u8>,
+}
+
 /// What fills the middle of the window.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -90,12 +98,8 @@ enum Page {
 }
 
 pub struct SharkStreamApp {
-    // The previews are declared before the engine so they are dropped first.
-    #[cfg(windows)]
-    previews: [Option<Preview>; 2],
-    /// A preview that could not be created is not tried on every frame.
-    #[cfg(windows)]
-    preview_failed: [bool; 2],
+    /// The pictures of the two canvases, as the window paints them.
+    views: [CanvasView; 2],
     engine: Result<Engine, EngineError>,
     /// The scenes, built in the engine (none if the engine did not start).
     stage: Option<Stage>,
@@ -131,6 +135,8 @@ pub struct SharkStreamApp {
     menu: Option<menus::OpenMenu>,
     /// A copied placement and transform, to paste on another source.
     transform_clipboard: Option<(Placement, Transform)>,
+    /// The transition the engine has; Settings changes it once the mouse lets go.
+    transition_in_engine: sharkstream::settings::Transition,
 }
 
 impl SharkStreamApp {
@@ -139,12 +145,14 @@ impl SharkStreamApp {
 
         let settings = Settings::load();
         let engine = Engine::start();
+        let transition_in_engine = settings.transition.clone();
         let stage = engine.as_ref().ok().map(|engine| {
             // The first time, one scene with the screen (the monitor chosen before scenes existed).
             let collection = Collection::load().unwrap_or_else(|| Collection::first(&settings.monitor));
             Stage::build(engine, collection)
         });
         let encoder = engine.as_ref().ok().and_then(|engine| {
+            engine.configure_transition(&settings.transition);
             engine.start_sound(&settings.desktop_device, &settings.microphone_device);
             engine.set_volume(Sound::Desktop, settings.desktop_volume);
             engine.set_volume(Sound::Microphone, settings.microphone_volume);
@@ -156,10 +164,7 @@ impl SharkStreamApp {
             encoder
         });
         Self {
-            #[cfg(windows)]
-            previews: [None, None],
-            #[cfg(windows)]
-            preview_failed: [false, false],
+            views: [CanvasView::default(), CanvasView::default()],
             engine,
             stage,
             panel: PanelState::default(),
@@ -183,6 +188,7 @@ impl SharkStreamApp {
             drag: None,
             menu: None,
             transform_clipboard: None,
+            transition_in_engine,
         }
     }
 
@@ -451,7 +457,7 @@ impl SharkStreamApp {
 
     // ---- The middle: the two canvases, the mixer and the activity ----
 
-    fn workspace(&mut self, ui: &mut Ui, frame: &eframe::Frame) {
+    fn workspace(&mut self, ui: &mut Ui) {
         let space = ui.available_rect_before_wrap();
         let caption = 22.0;
         let bottom = (space.height() * 0.34).clamp(200.0, 270.0);
@@ -476,7 +482,7 @@ impl SharkStreamApp {
                 Stroke::new(1.0, theme::BORDE),
                 StrokeKind::Outside,
             );
-            self.show_canvas(ui, canvas, canvas_rect, frame);
+            self.show_canvas(ui, canvas, canvas_rect);
         }
 
         let row_top = top + caption + height + GAP;
@@ -522,36 +528,22 @@ impl SharkStreamApp {
         });
     }
 
-    fn show_canvas(&mut self, ui: &mut Ui, canvas: Canvas, rect: Rect, frame: &eframe::Frame) {
-        let problem = self.engine.as_ref().err().map(EngineError::message);
-        #[cfg(windows)]
-        let problem = problem.or_else(|| {
-            self.preview_failed[canvas.index() as usize]
-                .then(|| tr("No se pudo crear la vista previa.", "The preview could not be created.").to_string())
-        });
-        match problem {
-            Some(message) => {
-                self.hide_preview(canvas);
-                Self::problem(ui, rect, &message);
-            }
-            None => {
-                self.place_preview(ui, canvas, rect, frame);
-                self.edit_canvas(ui, canvas, rect);
-            }
+    fn show_canvas(&mut self, ui: &mut Ui, canvas: Canvas, rect: Rect) {
+        if let Err(error) = &self.engine {
+            Self::problem(ui, rect, &error.message());
+            return;
         }
+        self.paint_canvas(ui, canvas, rect);
+        self.edit_canvas(ui, canvas, rect);
     }
 
-    fn hide_previews(&mut self) {
-        for canvas in Canvas::BOTH {
-            self.hide_preview(canvas);
-        }
-    }
-
-    #[cfg_attr(not(windows), allow(unused_variables))]
-    fn hide_preview(&mut self, canvas: Canvas) {
-        #[cfg(windows)]
-        if let Some(preview) = &mut self.previews[canvas.index() as usize] {
-            preview.show(false);
+    /// Stops asking the engine for the pictures of the canvases (while they are
+    /// not shown).
+    fn stop_previews(&mut self) {
+        if let Ok(engine) = &self.engine {
+            for canvas in Canvas::BOTH {
+                engine.preview_request(canvas, 0, 0);
+            }
         }
     }
 
@@ -570,47 +562,38 @@ impl SharkStreamApp {
         }
     }
 
-    /// Puts the window of the preview of `canvas` over `rect`.
-    #[cfg(windows)]
-    fn place_preview(&mut self, ui: &mut Ui, canvas: Canvas, rect: Rect, frame: &eframe::Frame) {
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-
-        let slot = canvas.index() as usize;
-        // The engine wants physical pixels.
+    /// Paints the last picture of `canvas` at `rect`, and asks the engine for
+    /// the next ones at that size. The canvas is one more picture of the window,
+    /// under everything else (menus, lists).
+    fn paint_canvas(&mut self, ui: &mut Ui, canvas: Canvas, rect: Rect) {
+        let Ok(engine) = &self.engine else { return };
+        // The engine draws at the pixels of the screen.
         let scale = ui.ctx().pixels_per_point();
-        let left = (rect.left() * scale).round() as i32;
-        let top = (rect.top() * scale).round() as i32;
-        let right = (rect.right() * scale).round() as i32;
-        let bottom = (rect.bottom() * scale).round() as i32;
-        if right - left < 2 || bottom - top < 2 {
-            return;
-        }
-        let area = Area { x: left, y: top, width: (right - left) as u32, height: (bottom - top) as u32 };
+        let width = (rect.width() * scale).round().max(2.0) as u32;
+        let height = (rect.height() * scale).round().max(2.0) as u32;
+        engine.preview_request(canvas, width, height);
 
-        if let Some(preview) = &mut self.previews[slot] {
-            preview.place(area);
-            return;
-        }
-        if self.preview_failed[slot] {
-            return;
-        }
-        let parent = match frame.window_handle().map(|handle| handle.as_raw()) {
-            Ok(RawWindowHandle::Win32(handle)) => handle.hwnd.get() as windows_sys::Win32::Foundation::HWND,
-            _ => {
-                log::error("No se pudo obtener la ventana de la aplicación");
-                self.preview_failed[slot] = true;
-                return;
+        let view = &mut self.views[canvas.index() as usize];
+        if let Some((width, height)) = engine.preview_frame(canvas, &mut view.seen, &mut view.pixels) {
+            // The canvas is opaque: its alpha is left out.
+            for pixel in view.pixels.chunks_exact_mut(4) {
+                pixel[3] = 255;
             }
-        };
-        // 0xAABBGGRR, the colour behind the canvas.
-        let [red, green, blue, _] = theme::PANEL.to_array();
-        let background = 0xFF00_0000 | (blue as u32) << 16 | (green as u32) << 8 | red as u32;
-        self.previews[slot] = Preview::new(parent, area, background, canvas);
-        self.preview_failed[slot] = self.previews[slot].is_none();
+            let size = [width as usize, height as usize];
+            let image = egui::ColorImage::from_rgba_premultiplied(size, &view.pixels[..size[0] * size[1] * 4]);
+            match &mut view.texture {
+                Some(texture) => texture.set(image, egui::TextureOptions::LINEAR),
+                None => {
+                    let name = format!("lienzo-{}", canvas.index());
+                    view.texture = Some(ui.ctx().load_texture(name, image, egui::TextureOptions::LINEAR));
+                }
+            }
+        }
+        if let Some(texture) = &view.texture {
+            let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            ui.painter().image(texture.id(), rect, uv, Color32::WHITE);
+        }
     }
-
-    #[cfg(not(windows))]
-    fn place_preview(&mut self, _ui: &mut Ui, _canvas: Canvas, _rect: Rect, _frame: &eframe::Frame) {}
 
     /// The activity of the channel: the place it will have.
     fn activity(&self, ui: &mut Ui) {
@@ -746,7 +729,7 @@ impl Drop for SharkStreamApp {
 }
 
 impl eframe::App for SharkStreamApp {
-    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.follow_account();
         self.follow_recording();
@@ -787,11 +770,11 @@ impl eframe::App for SharkStreamApp {
             .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(GAP as i8, 12)))
             .show(ui, |ui| match self.page {
                 Page::Settings => {
-                    // The previews would cover the settings: they hide meanwhile.
-                    self.hide_previews();
+                    // The canvases are not shown meanwhile: the engine does not draw them.
+                    self.stop_previews();
                     self.settings_page(ui);
                 }
-                Page::Preview => self.workspace(ui, frame),
+                Page::Preview => self.workspace(ui),
             });
         self.show_menu(&ctx);
     }

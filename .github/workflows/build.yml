@@ -136,13 +136,13 @@ jobs:
           path: dist/SharkStream
           if-no-files-found: error
 
-      # Versión del proyecto (Cargo.toml). Al publicar una versión, su etiqueta debe
-      # coincidir con ella.
+      # Versión del proyecto (Cargo.toml), con su «-dev» si lo lleva. Al publicar una
+      # versión, su etiqueta debe coincidir con ella (así no se publica una «-dev»).
       - name: Versión
         id: version
         shell: pwsh
         run: |
-          $linea = Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(\d+\.\d+\.\d+)"' | Select-Object -First 1
+          $linea = Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(\d+\.\d+\.\d+[^"]*)"' | Select-Object -First 1
           $version = $linea.Matches[0].Groups[1].Value
           if ("${{ github.event_name }}" -eq "release" -and "${{ github.event.release.tag_name }}" -ne "v$version") {
             throw "La etiqueta ${{ github.event.release.tag_name }} no coincide con la versión del proyecto ($version)"
