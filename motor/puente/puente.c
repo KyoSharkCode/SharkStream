@@ -380,23 +380,34 @@ void ss_layer_set_order(void *item, int position)
 	obs_sceneitem_set_order_position(item, position);
 }
 
-/* Puts the picture inside a box centred at (`x`, `y`), `width` by `height`,
- * keeping its shape. All of them are fractions of the canvas. */
-void ss_layer_place(void *item, int canvas, float x, float y, float width, float height)
+/* Puts the picture inside a box centred at (`x`, `y`), `width` by `height`
+ * (fractions of the canvas), keeping its shape or, with `stretch`, filling it;
+ * turned `rotation` degrees clockwise and mirrored as asked. */
+void ss_layer_place(void *item, int canvas, float x, float y, float width, float height, float rotation, bool flip_h,
+		    bool flip_v, bool stretch)
 {
 	struct obs_video_info video;
 	if (!canvas_video_info(canvas, &video))
 		return;
 
-	struct vec2 bounds, position;
-	vec2_set(&bounds, (float)video.base_width * width, (float)video.base_height * height);
+	struct vec2 bounds, position, scale;
+	float box_w = (float)video.base_width * width;
+	float box_h = (float)video.base_height * height;
+	/* The engine fits the picture first and turns it after: on its side, the
+	 * box it fits in is the other way round. */
+	bool sideways = fmodf(fabsf(rotation), 180.0f) == 90.0f;
+	vec2_set(&bounds, sideways ? box_h : box_w, sideways ? box_w : box_h);
 	vec2_set(&position, (float)video.base_width * x, (float)video.base_height * y);
+	/* With a box, only the sign of the scale counts: it mirrors. */
+	vec2_set(&scale, flip_h ? -1.0f : 1.0f, flip_v ? -1.0f : 1.0f);
 
 	obs_sceneitem_defer_update_begin(item);
 	obs_sceneitem_set_alignment(item, OBS_ALIGN_CENTER);
-	obs_sceneitem_set_bounds_type(item, OBS_BOUNDS_SCALE_INNER);
+	obs_sceneitem_set_bounds_type(item, stretch ? OBS_BOUNDS_STRETCH : OBS_BOUNDS_SCALE_INNER);
 	obs_sceneitem_set_bounds_alignment(item, OBS_ALIGN_CENTER);
 	obs_sceneitem_set_bounds(item, &bounds);
+	obs_sceneitem_set_scale(item, &scale);
+	obs_sceneitem_set_rot(item, rotation);
 	obs_sceneitem_set_pos(item, &position);
 	obs_sceneitem_defer_update_end(item);
 }

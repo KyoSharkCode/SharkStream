@@ -161,6 +161,31 @@ impl Placement {
     }
 }
 
+/// How the picture of a layer is turned inside its box.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Transform {
+    /// Clockwise, in degrees: 0, 90, 180 or 270.
+    pub rotation: u16,
+    /// Mirrored left to right, or upside down.
+    pub flip_h: bool,
+    pub flip_v: bool,
+    /// The picture fills its box, losing its shape, instead of fitting in it.
+    pub stretch: bool,
+}
+
+impl Transform {
+    /// Turned a quarter: the picture lies on its side.
+    pub fn sideways(self) -> bool {
+        self.rotation % 180 == 90
+    }
+
+    /// Turned by `degrees` more (clockwise; negative, the other way).
+    pub fn rotated(self, degrees: i32) -> Transform {
+        Transform { rotation: (self.rotation as i32 + degrees).rem_euclid(360) as u16, ..self }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Layer {
     pub name: String,
@@ -177,6 +202,11 @@ pub struct Layer {
     pub visible_v: bool,
     #[serde(default = "full")]
     pub placement_v: Placement,
+    /// How it is turned on each canvas.
+    #[serde(default)]
+    pub transform_h: Transform,
+    #[serde(default)]
+    pub transform_v: Transform,
     /// It cannot be moved by mistake.
     #[serde(default)]
     pub locked: bool,
@@ -196,7 +226,28 @@ impl Layer {
             placement_h: kind.default_placement(Canvas::Horizontal),
             visible_v: true,
             placement_v: kind.default_placement(Canvas::Vertical),
+            transform_h: Transform::default(),
+            transform_v: Transform::default(),
             locked: false,
+        }
+    }
+
+    /// Where a new layer of its kind starts on `canvas`.
+    pub fn default_placement(&self, canvas: Canvas) -> Placement {
+        self.kind.default_placement(canvas)
+    }
+
+    pub fn transform(&self, canvas: Canvas) -> Transform {
+        match canvas {
+            Canvas::Horizontal => self.transform_h,
+            Canvas::Vertical => self.transform_v,
+        }
+    }
+
+    pub fn set_transform(&mut self, canvas: Canvas, transform: Transform) {
+        match canvas {
+            Canvas::Horizontal => self.transform_h = transform,
+            Canvas::Vertical => self.transform_v = transform,
         }
     }
 
@@ -351,6 +402,14 @@ mod tests {
         assert_eq!(layer.placement_h, Placement { x: 0.8, y: 0.75, w: 0.35, h: 0.35 });
         assert_eq!(layer.placement_v, Placement::FULL);
         assert!(!layer.locked);
+    }
+
+    #[test]
+    fn turning_goes_round() {
+        let turned = Transform::default().rotated(90);
+        assert!(turned.sideways());
+        assert_eq!(turned.rotated(-180).rotation, 270);
+        assert_eq!(turned.rotated(270).rotation, 0);
     }
 
     #[test]

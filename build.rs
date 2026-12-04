@@ -1,5 +1,6 @@
-//! Builds the bridge to the engine (`motor/puente/puente.c`) and links the
-//! application with libobs. Only for Windows: the engine is not built elsewhere.
+//! Builds the bridge to the engine (`motor/puente/puente.c`), links the
+//! application with libobs and embeds its icon. Only for Windows: the engine is
+//! not built elsewhere.
 
 use std::env;
 use std::path::PathBuf;
@@ -12,6 +13,12 @@ fn main() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
+
+    // The icon of the application, inside the executable.
+    println!("cargo:rerun-if-changed=assets/icons/sharkstream.ico");
+    let mut resource = winresource::WindowsResource::new();
+    resource.set_icon("assets/icons/sharkstream.ico");
+    resource.compile().expect("no se pudo incrustar el icono");
 
     let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("carpeta del proyecto"));
     let engine = root.join("motor");

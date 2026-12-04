@@ -11,12 +11,14 @@
 //! - `mod.rs`: the window, the previews, the recording and the bars.
 //! - `live.rs`: the stream and the Twitch account.
 //! - `canvas_edit.rs`: choosing, moving and resizing sources on the previews.
+//! - `menus.rs`: the floating menus (adding a source, quick transformations).
 //! - `mixer.rs`: the mixer.
 //! - `scenes_panel.rs`: the scenes and sources (left) and the chosen source (right).
 //! - `settings_page.rs`: the settings, shown in the place of the previews.
 
 mod canvas_edit;
 mod live;
+mod menus;
 mod mixer;
 mod scenes_panel;
 mod settings_page;
@@ -27,7 +29,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, pos2, vec2, Align, Color32, Layout, Rect, RichText, Stroke, StrokeKind, Ui};
 
 use sharkstream::i18n::{tr, trf};
-use sharkstream::scenes::{Canvas, Collection};
+use sharkstream::scenes::{Canvas, Collection, Placement, Transform};
 use sharkstream::settings::Settings;
 use sharkstream::twitch::Twitch;
 use sharkstream::{log, paths};
@@ -125,6 +127,10 @@ pub struct SharkStreamApp {
     volume_unsaved: bool,
     /// A source being moved or resized on a preview.
     drag: Option<canvas_edit::Drag>,
+    /// The floating menu on screen, if any.
+    menu: Option<menus::OpenMenu>,
+    /// A copied placement and transform, to paste on another source.
+    transform_clipboard: Option<(Placement, Transform)>,
 }
 
 impl SharkStreamApp {
@@ -175,6 +181,8 @@ impl SharkStreamApp {
             recordings_dir: paths::recordings_dir(),
             volume_unsaved: false,
             drag: None,
+            menu: None,
+            transform_clipboard: None,
         }
     }
 
@@ -745,6 +753,9 @@ impl eframe::App for SharkStreamApp {
         self.follow_stream();
         self.guard_close(&ctx);
         self.update_levels();
+        if self.page == Page::Preview {
+            self.shortcuts(&ctx);
+        }
         // The meters, the clocks and the answers of Twitch move on their own.
         ctx.request_repaint_after(Duration::from_millis(33));
 
@@ -782,6 +793,7 @@ impl eframe::App for SharkStreamApp {
                 }
                 Page::Preview => self.workspace(ui, frame),
             });
+        self.show_menu(&ctx);
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {

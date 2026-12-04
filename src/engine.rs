@@ -5,7 +5,7 @@
 
 use sharkstream::i18n::{tr, trf};
 use sharkstream::log;
-use sharkstream::scenes::{Canvas, Placement};
+use sharkstream::scenes::{Canvas, Placement, Transform};
 
 /// The canvas of this first version: Full HD at 60 frames per second.
 pub const WIDTH: u32 = 1920;
@@ -332,7 +332,18 @@ mod bridge {
         pub fn ss_layer_release(layer: *mut c_void);
         pub fn ss_layer_set_visible(layer: *mut c_void, visible: bool);
         pub fn ss_layer_set_order(layer: *mut c_void, position: c_int);
-        pub fn ss_layer_place(layer: *mut c_void, canvas: c_int, x: f32, y: f32, width: f32, height: f32);
+        pub fn ss_layer_place(
+            layer: *mut c_void,
+            canvas: c_int,
+            x: f32,
+            y: f32,
+            width: f32,
+            height: f32,
+            rotation: f32,
+            flip_h: bool,
+            flip_v: bool,
+            stretch: bool,
+        );
         pub fn ss_source_set_string(source: *mut c_void, key: *const c_char, value: *const c_char);
         pub fn ss_source_set_bool(source: *mut c_void, key: *const c_char, value: bool);
         pub fn ss_source_settings(source: *mut c_void) -> *mut c_char;
@@ -520,10 +531,23 @@ impl Engine {
         unsafe { bridge::ss_layer_set_order(layer.0, position as i32) };
     }
 
-    pub fn place_layer(&self, layer: LayerHandle, canvas: Canvas, placement: Placement) {
+    pub fn place_layer(&self, layer: LayerHandle, canvas: Canvas, placement: Placement, transform: Transform) {
         let placement = placement.clamped();
         // SAFETY: a layer of this engine, in a scene of `canvas`.
-        unsafe { bridge::ss_layer_place(layer.0, canvas.index(), placement.x, placement.y, placement.w, placement.h) };
+        unsafe {
+            bridge::ss_layer_place(
+                layer.0,
+                canvas.index(),
+                placement.x,
+                placement.y,
+                placement.w,
+                placement.h,
+                transform.rotation as f32,
+                transform.flip_h,
+                transform.flip_v,
+                transform.stretch,
+            )
+        };
     }
 
     pub fn set_source_text(&self, source: SourceHandle, key: &str, value: &str) {
@@ -881,7 +905,7 @@ impl Engine {
 
     pub fn set_layer_order(&self, _layer: LayerHandle, _position: usize) {}
 
-    pub fn place_layer(&self, _layer: LayerHandle, _canvas: Canvas, _placement: Placement) {}
+    pub fn place_layer(&self, _layer: LayerHandle, _canvas: Canvas, _placement: Placement, _transform: Transform) {}
 
     pub fn set_source_text(&self, _source: SourceHandle, _key: &str, _value: &str) {}
 

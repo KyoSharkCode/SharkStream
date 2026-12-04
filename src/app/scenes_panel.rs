@@ -29,11 +29,20 @@ pub struct PanelState {
     /// The options of the settings of the chosen source, read when it is
     /// chosen (reading them is slow: windows, cameras…).
     options: HashMap<&'static str, Vec<Choice>>,
+    /// A floating menu asked for in the list: to add a source (no source) or
+    /// for a source, and where.
+    menu_request: Option<(Option<usize>, egui::Pos2)>,
 }
 
 impl Default for PanelState {
     fn default() -> Self {
-        PanelState { selected: None, renaming_scene: None, placing: Canvas::Horizontal, options: HashMap::new() }
+        PanelState {
+            selected: None,
+            renaming_scene: None,
+            placing: Canvas::Horizontal,
+            options: HashMap::new(),
+            menu_request: None,
+        }
     }
 }
 
@@ -52,7 +61,6 @@ enum Action {
     AddScene,
     RemoveScene(usize),
     RenameScene(usize, String),
-    AddLayer(Kind),
     RemoveLayer(usize),
     MoveLayer(usize, bool),
     Visible(usize, Canvas, bool),
@@ -79,6 +87,14 @@ impl SharkStreamApp {
         let pointer_down = ui.ctx().input(|input| input.pointer.any_down());
         if let Err(message) = apply_all(engine, stage, state, actions, pointer_down) {
             self.notice = Some(Notice::Failed(message));
+        }
+        match self.panel.menu_request.take() {
+            Some((None, at)) => self.open_add_menu(ui.ctx(), at),
+            Some((Some(index), at)) => {
+                let target = super::menus::Target { index, canvas: self.panel.placing };
+                self.open_source_menu(ui.ctx(), at, target);
+            }
+            None => {}
         }
     }
 
@@ -232,16 +248,10 @@ fn sources_list(ui: &mut Ui, stage: &Stage, state: &mut PanelState, actions: &mu
         let selected = state.selected.filter(|&index| index < count);
         heading(ui, tr("Fuentes", "Sources"), |ui| {
             // Right to left: add, then the tools for the chosen source.
-            ui.menu_button(RichText::new("+").font(theme::bold(theme::TAM_TEXTO + 2.0)).color(theme::ACENTO), |ui| {
-                for kind in Kind::ALL {
-                    if ui.button(kind.name()).clicked() {
-                        actions.push(Action::AddLayer(kind));
-                        ui.close();
-                    }
-                }
-            })
-            .response
-            .on_hover_text(tr("Añadir una fuente", "Add a source"));
+            let add = widgets::icon_button(ui, "+", tr("Añadir una fuente", "Add a source"), true);
+            if add.clicked() {
+                state.menu_request = Some((None, add.rect.left_bottom()));
+            }
             let index = selected.unwrap_or(0);
             let has = selected.is_some();
             if widgets::icon_button(ui, "✕", tr("Quitar la fuente elegida", "Remove the chosen source"), has).clicked()
@@ -309,8 +319,16 @@ fn source_row(
     };
     let label = format!("{}  {}", kind_symbol(layer.kind), layer.name);
     let mut name_ui = ui.new_child(egui::UiBuilder::new().max_rect(name_rect));
-    if row_button(&mut name_ui, selected, &label, text_color).clicked() {
+    let response = row_button(&mut name_ui, selected, &label, text_color)
+        .on_hover_text(tr("Clic derecho: transformaciones rápidas", "Right click: quick transformations"));
+    if response.clicked() {
         state.select(if selected { None } else { Some(index) });
+    }
+    if response.secondary_clicked() {
+        state.select(Some(index));
+        if let Some(at) = response.interact_pointer_pos() {
+            state.menu_request = Some((Some(index), at));
+        }
     }
 
     let lock = if layer.locked { "🔒" } else { "🔓" };
@@ -618,11 +636,6 @@ fn apply(engine: &Engine, stage: &mut Stage, state: &mut PanelState, action: Act
         Action::RenameScene(index, name) => {
             stage.rename_scene(index, &name);
             state.renaming_scene = None;
-        }
-        Action::AddLayer(kind) => {
-            stage.add_layer(engine, kind)?;
-            state.selected = None;
-            state.select(Some(0));
         }
         Action::RemoveLayer(index) => {
             stage.remove_layer(engine, index);

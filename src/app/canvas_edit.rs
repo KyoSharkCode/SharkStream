@@ -13,7 +13,7 @@
 
 use eframe::egui::{self, pos2, CursorIcon, Pos2, Rect, Ui};
 
-use sharkstream::scenes::{Canvas, Placement};
+use sharkstream::scenes::{Canvas, Placement, Transform};
 
 use super::SharkStreamApp;
 use crate::engine::{HEIGHT, WIDTH};
@@ -50,11 +50,19 @@ pub fn canvas_size(canvas: Canvas) -> (f32, f32) {
 }
 
 /// Where the picture of a source is on its canvas: inside its box, as large as
-/// it fits keeping its shape (as the engine draws it).
-pub fn picture(placement: Placement, canvas: Canvas, size: Option<(u32, u32)>) -> CanvasRect {
+/// it fits keeping its shape (or filling it, if stretched), as the engine draws
+/// it; on its side if turned a quarter.
+pub fn picture(placement: Placement, transform: Transform, canvas: Canvas, size: Option<(u32, u32)>) -> CanvasRect {
     let (width, height) = canvas_size(canvas);
     let (box_w, box_h) = (placement.w * width, placement.h * height);
     let (centre_x, centre_y) = (placement.x * width, placement.y * height);
+    let size = if transform.stretch {
+        None
+    } else if transform.sideways() {
+        size.map(|(w, h)| (h, w))
+    } else {
+        size
+    };
     let (w, h) = match size {
         Some((source_w, source_h)) if source_w > 0 && source_h > 0 => {
             let scale = (box_w / source_w as f32).min(box_h / source_h as f32);
@@ -157,7 +165,7 @@ impl SharkStreamApp {
 
         let picture_of = |stage: &Stage, index: usize| {
             let layer = &stage.layers()[index];
-            picture(layer.placement(canvas), canvas, stage.source_size(engine, index))
+            picture(layer.placement(canvas), layer.transform(canvas), canvas, stage.source_size(engine, index))
         };
         let selected = self.panel.selected.filter(|&index| index < stage.layers().len());
         let chosen_here = selected.filter(|&index| stage.layers()[index].visible(canvas));
@@ -191,6 +199,19 @@ impl SharkStreamApp {
                         start: picture_of(stage, index),
                     });
                 }
+            }
+        }
+
+        // A right click chooses the source under the pointer and opens its menu.
+        let mut menu = None;
+        if response.secondary_clicked() {
+            if let Some(point) = pointer {
+                let hit = (0..stage.layers().len())
+                    .find(|&index| stage.layers()[index].visible(canvas) && contains(picture_of(stage, index), point));
+                self.panel.select(hit);
+                self.panel.placing = canvas;
+                let at = ui.input(|input| input.pointer.interact_pos());
+                menu = hit.zip(at);
             }
         }
 
@@ -233,6 +254,9 @@ impl SharkStreamApp {
         // The box of the chosen source, drawn by the engine.
         let chosen = chosen_here.map(|index| (picture_of(stage, index), !stage.layers()[index].locked));
         self.show_box(canvas, chosen);
+        if let Some((index, at)) = menu {
+            self.open_source_menu(ui.ctx(), at, super::menus::Target { index, canvas });
+        }
     }
 
     #[cfg_attr(not(windows), allow(unused_variables))]
@@ -261,7 +285,8 @@ mod tests {
     fn the_picture_keeps_its_shape_inside_its_box() {
         // A 16:9 picture in a square box half the height of the canvas.
         let placement = Placement { x: 0.5, y: 0.5, w: 540.0 / 1920.0, h: 0.5 };
-        let [left, top, right, bottom] = picture(placement, Canvas::Horizontal, Some((1920, 1080)));
+        let [left, top, right, bottom] =
+            picture(placement, Transform::default(), Canvas::Horizontal, Some((1920, 1080)));
         assert!((right - left - 540.0).abs() < 0.01);
         assert!((bottom - top - 303.75).abs() < 0.01);
         assert!(((left + right) / 2.0 - 960.0).abs() < 0.01);
@@ -269,10 +294,24 @@ mod tests {
 
     #[test]
     fn a_box_without_a_picture_is_the_whole_box() {
-        let picture = picture(Placement::FULL, Canvas::Vertical, None);
+        let picture = picture(Placement::FULL, Transform::default(), Canvas::Vertical, None);
         assert_eq!(picture, [0.0, 0.0, 1080.0, 1920.0]);
         let back = placement_of(picture, Canvas::Vertical);
         assert_eq!(back, Placement::FULL);
+    }
+
+    #[test]
+    fn a_turned_picture_lies_on_its_side() {
+        let turned = Transform::default().rotated(90);
+        let [left, top, right, bottom] = picture(Placement::FULL, turned, Canvas::Horizontal, Some((1920, 1080)));
+        // 1080 wide and 1920 high, fitted in 1920 x 1080: 607.5 x 1080.
+        assert!((right - left - 607.5).abs() < 0.01);
+        assert!((bottom - top - 1080.0).abs() < 0.01);
+        let stretched = Transform { stretch: true, ..Transform::default() };
+        assert_eq!(
+            picture(Placement::FULL, stretched, Canvas::Horizontal, Some((640, 480))),
+            [0.0, 0.0, 1920.0, 1080.0]
+        );
     }
 
     #[test]

@@ -29,9 +29,12 @@ fn main() -> ExitCode {
         return test_engine();
     }
 
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icons/sharkstream.png"))
+        .expect("icono incrustado válido");
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("SharkStream")
+            .with_icon(icon)
             .with_app_id("sharkstream")
             .with_inner_size([1600.0, 900.0])
             .with_min_inner_size([1280.0, 720.0]),

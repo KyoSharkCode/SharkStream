@@ -105,6 +105,17 @@ El plan por etapas y su estado están en `README.md`.
   centro) y redimensiona por las esquinas sin deformar. Al soltar, la caja queda igual
   que la imagen. El recuadro de la fuente elegida lo dibuja el motor
   (`ss_preview_set_box`), porque la interfaz no puede pintar encima.
+- Transformaciones (`Transform` en `src/scenes.rs`, una por lienzo): giro de 90 en 90,
+  volteos (escala negativa: con caja, el motor solo mira su signo) y estirar
+  (`OBS_BOUNDS_STRETCH`). De lado, el puente da al motor la caja al revés, porque encaja
+  antes de girar.
+- Menús flotantes (`src/app/menus.rs`): el «+» y el clic derecho sobre una fuente se
+  dibujan en una ventanita propia (un viewport de egui) para que las vistas previas no
+  los tapen. Atajos como en OBS: Ctrl+F, Ctrl+S, Ctrl+D, Ctrl+R, Ctrl+Mayús+C/V, Supr y
+  las flechas.
+- Icono: `assets/icons/sharkstream.*`, generado con `tools/icono/generar_icono.py` (el
+  sistema de iconos de la familia, con borde coral y ondas de emisión). Va en el `.exe`
+  (`winresource`, en `build.rs`) y en la ventana.
 - `SharkStream.exe --probar-motor` arranca el motor sin ventana, monta una escena con una
   fuente de cada tipo (sin guardar nada), graba tres segundos de cada lienzo y falla si el archivo no
   queda escrito o si el registro tiene algún error; lo ejecuta el

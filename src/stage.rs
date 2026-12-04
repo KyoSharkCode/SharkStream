@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use sharkstream::i18n::{tr, trf};
 use sharkstream::log;
-use sharkstream::scenes::{free_name, Canvas, Collection, Kind, Layer, Placement, Scene};
+use sharkstream::scenes::{free_name, Canvas, Collection, Kind, Layer, Placement, Scene, Transform};
 
 use crate::engine::{Choice, Engine, LayerHandle, SceneHandle, SourceHandle};
 
@@ -259,13 +259,44 @@ impl Stage {
 
     /// Places a source on one canvas.
     pub fn place(&mut self, engine: &Engine, index: usize, canvas: Canvas, placement: Placement) {
+        let Some(transform) = self.layers().get(index).map(|layer| layer.transform(canvas)) else { return };
+        self.arrange(engine, index, canvas, placement, transform);
+    }
+
+    /// Turns, mirrors or stretches a source on one canvas.
+    pub fn set_transform(&mut self, engine: &Engine, index: usize, canvas: Canvas, transform: Transform) {
+        let Some(placement) = self.layers().get(index).map(|layer| layer.placement(canvas)) else { return };
+        self.arrange(engine, index, canvas, placement, transform);
+    }
+
+    /// Places and turns a source on one canvas, as both in one.
+    pub fn arrange(
+        &mut self,
+        engine: &Engine,
+        index: usize,
+        canvas: Canvas,
+        placement: Placement,
+        transform: Transform,
+    ) {
         let placement = placement.clamped();
         if let Some(layer) = self.layer_handle(index, canvas) {
-            engine.place_layer(layer, canvas, placement);
+            engine.place_layer(layer, canvas, placement, transform);
         }
         if let Some(layer) = self.layer_mut(index) {
             layer.set_placement(canvas, placement);
+            layer.set_transform(canvas, transform);
             self.changed();
+        }
+    }
+
+    /// Takes a source to the front of the scene (`front`) or to the back.
+    pub fn move_layer_to_end(&mut self, engine: &Engine, index: usize, front: bool) {
+        let count = self.layers().len();
+        let steps = if front { index } else { count.saturating_sub(1 + index) };
+        let mut at = index;
+        for _ in 0..steps {
+            self.move_layer(engine, at, front);
+            at = if front { at - 1 } else { at + 1 };
         }
     }
 
@@ -350,7 +381,7 @@ fn make_source(engine: &Engine, scenes: &[Option<SceneHandle>; 2], layer: &Layer
     };
     let layers = Canvas::BOTH.map(|canvas| {
         let layer_handle = scenes[slot(canvas)].and_then(|scene| engine.add_layer(scene, source))?;
-        engine.place_layer(layer_handle, canvas, layer.placement(canvas));
+        engine.place_layer(layer_handle, canvas, layer.placement(canvas), layer.transform(canvas));
         engine.set_layer_visible(layer_handle, layer.visible(canvas));
         Some(layer_handle)
     });
