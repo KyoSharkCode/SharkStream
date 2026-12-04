@@ -353,6 +353,8 @@ mod bridge {
         );
         pub fn ss_source_set_string(source: *mut c_void, key: *const c_char, value: *const c_char);
         pub fn ss_source_set_bool(source: *mut c_void, key: *const c_char, value: bool);
+        pub fn ss_source_set_int(source: *mut c_void, key: *const c_char, value: i64);
+        pub fn ss_source_press(source: *mut c_void, button: *const c_char) -> bool;
         pub fn ss_source_settings(source: *mut c_void) -> *mut c_char;
         pub fn ss_free(memory: *mut c_void);
         pub fn ss_source_options(source: *mut c_void, setting: *const c_char, item: ItemFn, param: *mut c_void);
@@ -598,6 +600,19 @@ impl Engine {
         let key = text(key);
         // SAFETY: a source of this engine; the text lives during the call.
         unsafe { bridge::ss_source_set_bool(source.0, key.as_ptr(), value) };
+    }
+
+    pub fn set_source_number(&self, source: SourceHandle, key: &str, value: i64) {
+        let key = text(key);
+        // SAFETY: a source of this engine; the text lives during the call.
+        unsafe { bridge::ss_source_set_int(source.0, key.as_ptr(), value) };
+    }
+
+    /// Presses a button of the source (like the reload of a browser source).
+    pub fn press_source_button(&self, source: SourceHandle, button: &str) -> bool {
+        let button = text(button);
+        // SAFETY: a source of this engine; the text lives during the call.
+        unsafe { bridge::ss_source_press(source.0, button.as_ptr()) }
     }
 
     /// The settings of the source, as the engine keeps them.
@@ -980,6 +995,12 @@ impl Engine {
     pub fn set_source_text(&self, _source: SourceHandle, _key: &str, _value: &str) {}
 
     pub fn set_source_flag(&self, _source: SourceHandle, _key: &str, _value: bool) {}
+
+    pub fn set_source_number(&self, _source: SourceHandle, _key: &str, _value: i64) {}
+
+    pub fn press_source_button(&self, _source: SourceHandle, _button: &str) -> bool {
+        false
+    }
 
     pub fn source_settings(&self, _source: SourceHandle) -> serde_json::Value {
         serde_json::Value::Null

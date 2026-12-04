@@ -321,6 +321,23 @@ impl Stage {
         }
     }
 
+    /// Changes a number setting of a source.
+    pub fn set_number(&mut self, engine: &Engine, index: usize, key: &str, value: i64) {
+        if let Some(source) = self.source(index) {
+            engine.set_source_number(source, key, value);
+            self.read_settings(engine, self.collection.current, index);
+        }
+    }
+
+    /// Presses a button of a source (the reload of a web page).
+    pub fn press(&self, engine: &Engine, index: usize, button: &str) {
+        if let Some(source) = self.source(index) {
+            if !engine.press_source_button(source, button) {
+                log::warning(&format!("La fuente no tiene el botón {button}"));
+            }
+        }
+    }
+
     /// The size of the picture of a source, if it has one yet.
     pub fn source_size(&self, engine: &Engine, index: usize) -> Option<(u32, u32)> {
         let size = engine.source_size(self.source(index)?);

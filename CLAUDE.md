@@ -101,8 +101,17 @@ El plan por etapas y su estado están en `README.md`.
   guardadas antes del lienzo vertical se leen igual: sus fuentes quedan solo en H.
 - Tipos de capa: avatar por Spout2 (`sharkstream_spout2`, nuestra), pantalla
   (`monitor_capture`), ventana (`window_capture`), juego (`game_capture`), cámara
-  (`dshow_input`) e imagen (`image_source`). Las opciones de
+  (`dshow_input`), imagen (`image_source`) y web (`browser_source`). Las opciones de
   cada una salen de las propiedades de su fuente (`ss_layer_options`).
+- Fuente web (`obs-browser`, con CEF): se compila con `ENABLE_BROWSER=ON` y
+  `ENABLE_BROWSER_PANELS=OFF` (los paneles necesitan Qt). Pide `obs-frontend-api.dll`,
+  que sin interfaz no hace nada. Va con aceleración de la tarjeta (`BrowserHWAccel` en
+  los datos privados del motor, antes de cargar los módulos). Sus archivos (CEF y
+  `obs-browser-page.exe`) van en `core/obs-browser`. Una página nueva mide 1920 × 1080 y
+  el panel solo manda el enlace o el tamaño al terminar de escribirlos (cada cambio
+  recarga la página); «Recargar» pulsa su botón `refreshnocache` (`ss_source_press`).
+  Su sonido va directo a Windows (`reroute_audio` sin tocar), así que lo recoge la
+  captura del sonido del equipo.
 - Colocación: cada capa va en una caja centrada en (x, y), de `w` × `h`, todo en
   fracciones de su lienzo, con la imagen encajada sin deformarse
   (`OBS_BOUNDS_SCALE_INNER`).
@@ -151,8 +160,8 @@ El plan por etapas y su estado están en `README.md`.
   mientras tanto no se leen.
 - Pasos de la etapa 3 que faltan: mezclador con más
   sonidos, pistas 1–6 y VOD de Twitch; información del directo y actividad (EventSub,
-  hará falta pedir más permisos a Twitch); fuente de navegador. En la ventana ya tienen
-  su sitio, con un texto que dice que llegan.
+  hará falta pedir más permisos a Twitch). En la ventana ya tienen su sitio, con un
+  texto que dice que llegan.
 
 ## Twitch
 

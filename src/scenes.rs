@@ -12,6 +12,10 @@ use serde_json::{json, Value};
 use crate::i18n::tr;
 use crate::{log, paths};
 
+/// The size of a new web page, in pixels: the one overlays are made for.
+pub const BROWSER_WIDTH: u32 = 1920;
+pub const BROWSER_HEIGHT: u32 = 1080;
+
 /// The two canvases.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Canvas {
@@ -64,10 +68,13 @@ pub enum Kind {
     Image,
     /// What an avatar application shares by Spout2.
     Spout,
+    /// A web page: overlays, alerts, chat…
+    Browser,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 6] = [Kind::Spout, Kind::Screen, Kind::Window, Kind::Game, Kind::Camera, Kind::Image];
+    pub const ALL: [Kind; 7] =
+        [Kind::Spout, Kind::Screen, Kind::Window, Kind::Game, Kind::Camera, Kind::Image, Kind::Browser];
 
     /// The source of the engine that does it.
     pub fn engine_type(self) -> &'static str {
@@ -79,6 +86,7 @@ impl Kind {
             Kind::Image => "image_source",
             // Our own source (motor/puente/spout.c).
             Kind::Spout => "sharkstream_spout2",
+            Kind::Browser => "browser_source",
         }
     }
 
@@ -90,6 +98,7 @@ impl Kind {
             Kind::Camera => tr("Cámara", "Camera"),
             Kind::Image => tr("Imagen", "Image"),
             Kind::Spout => tr("Avatar (Spout2)", "Avatar (Spout2)"),
+            Kind::Browser => tr("Web (overlay)", "Web (overlay)"),
         }
     }
 
@@ -98,6 +107,8 @@ impl Kind {
         match self {
             // Any game in full screen, until one is chosen.
             Kind::Game => json!({ "capture_mode": "any_fullscreen" }),
+            // A page the size of the horizontal canvas, as overlays are made.
+            Kind::Browser => json!({ "url": "", "width": BROWSER_WIDTH, "height": BROWSER_HEIGHT }),
             _ => json!({}),
         }
     }

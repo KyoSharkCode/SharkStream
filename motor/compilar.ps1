@@ -39,7 +39,11 @@ $objetivos = @(
     'obs-qsv11', 'obs-qsv-test',
     'obs-x264',
     # Salidas (RTMP y grabación) y la lista de servicios de directo.
-    'obs-outputs', 'rtmp-services'
+    'obs-outputs', 'rtmp-services',
+    # Fuente de navegador (CEF, que la configuración descarga ya compilado), su
+    # proceso de páginas y la biblioteca de la interfaz que pide (sin interfaz
+    # detrás, sus llamadas no hacen nada).
+    'obs-browser', 'obs-browser-helper', 'obs-frontend-api'
 )
 
 function Ejecutar {
@@ -54,7 +58,7 @@ if (-not (Test-Path (Join-Path $obs 'CMakeLists.txt'))) {
 }
 
 # Los submódulos del propio OBS: su configuración los exige aunque aquí no se
-# compilen todos (la fuente de navegador llegará en otra etapa).
+# compilen todos (obs-websocket no; de él solo se usa una cabecera).
 if (-not (Test-Path (Join-Path $obs 'deps/libdshowcapture/src/CMakeLists.txt')) -or
     -not (Test-Path (Join-Path $obs 'plugins/obs-browser/CMakeLists.txt')) -or
     -not (Test-Path (Join-Path $obs 'plugins/obs-websocket/CMakeLists.txt'))) {
@@ -80,8 +84,9 @@ try {
         '-DENABLE_FRONTEND=OFF',
         '-DENABLE_SCRIPTING=OFF',
         '-DENABLE_VST=OFF',
-        # Todavía no: la fuente de navegador (CEF).
-        '-DENABLE_BROWSER=OFF',
+        # La fuente de navegador, sin sus paneles (necesitan Qt).
+        '-DENABLE_BROWSER=ON',
+        '-DENABLE_BROWSER_PANELS=OFF',
         # Hardware y salidas que SharkStream no usa.
         '-DENABLE_AJA=OFF',
         '-DENABLE_DECKLINK=OFF',
@@ -147,7 +152,8 @@ $imprescindibles = @(
     'win-wasapi.dll', 'win-dshow.dll', 'image-source.dll', 'obs-text.dll',
     'obs-filters.dll', 'obs-transitions.dll',
     'obs-ffmpeg.dll', 'obs-ffmpeg-mux.exe', 'obs-nvenc.dll', 'obs-qsv11.dll', 'obs-x264.dll',
-    'obs-outputs.dll', 'rtmp-services.dll'
+    'obs-outputs.dll', 'rtmp-services.dll',
+    'obs-browser.dll', 'obs-browser-page.exe', 'libcef.dll', 'obs-frontend-api.dll'
 )
 $nombres = Get-ChildItem $Salida -Recurse -File | ForEach-Object { $_.Name }
 $faltan = $imprescindibles | Where-Object { $_ -notin $nombres }

@@ -31,6 +31,8 @@
 static const char *const modules[] = {
 	"win-capture", "win-wasapi",  "win-dshow", "image-source", "obs-text",    "obs-filters",   "obs-transitions",
 	"obs-ffmpeg",  "obs-nvenc",   "obs-qsv11", "obs-x264",     "obs-outputs", "rtmp-services",
+	/* The browser source (Chromium Embedded Framework). */
+	"obs-browser",
 };
 
 typedef void (*ss_log_fn)(int level, const char *text, void *param);
@@ -103,6 +105,11 @@ static bool has_input_type(const char *wanted)
 static int load_modules(const char *base_dir)
 {
 	int loaded = 0;
+
+	/* The browser source draws with the graphics card, as in OBS by default. */
+	obs_data_t *private_data = obs_get_private_data();
+	obs_data_set_bool(private_data, "BrowserHWAccel", true);
+	obs_data_release(private_data);
 
 	for (size_t i = 0; i < sizeof(modules) / sizeof(modules[0]); i++) {
 		char binary[1024];
@@ -533,6 +540,29 @@ void ss_source_set_bool(void *source, const char *key, bool value)
 	obs_data_set_bool(settings, key, value);
 	obs_source_update(source, settings);
 	obs_data_release(settings);
+}
+
+void ss_source_set_int(void *source, const char *key, long long value)
+{
+	obs_data_t *settings = obs_data_create();
+	obs_data_set_int(settings, key, value);
+	obs_source_update(source, settings);
+	obs_data_release(settings);
+}
+
+/* Presses a button among the properties of the source (the reload of the
+ * browser source, for example). */
+bool ss_source_press(void *source, const char *button)
+{
+	bool pressed = false;
+	obs_properties_t *properties = obs_source_properties(source);
+	obs_property_t *property = properties ? obs_properties_get(properties, button) : NULL;
+	if (property && obs_property_get_type(property) == OBS_PROPERTY_BUTTON) {
+		obs_property_button_clicked(property, source);
+		pressed = true;
+	}
+	obs_properties_destroy(properties);
+	return pressed;
 }
 
 /* The settings of the source, as JSON. Give it back with ss_free. */
