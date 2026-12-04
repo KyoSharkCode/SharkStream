@@ -1,6 +1,6 @@
 [package]
 name = "sharkstream"
-version = "0.2.0"
+version = "0.1.2"
 edition = "2021"
 description = "Transmitir en directo y grabar, con el motor libobs y una interfaz propia"
 license = "GPL-3.0-only"

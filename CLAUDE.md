@@ -187,10 +187,10 @@ El plan por etapas y su estado están en `README.md`.
   lienzos horizontal y vertical, mover y transformar con el ratón, y Spout2. Solo como
   carpeta comprimida.
 - 0.1.1: lo mismo, con instalador.
-- 0.2.0: las vistas previas por debajo de todo (los menús ya no quedan detrás),
+- 0.1.2: las vistas previas por debajo de todo (los menús ya no quedan detrás),
   transiciones (desvanecido y stinger con transparencia) y la fuente web para overlays.
 - Mientras se trabaja en la siguiente, la versión lleva `-dev` (por ejemplo
-  `0.3.0-dev`); la compilación no deja publicar una versión `-dev`.
+  `0.1.3-dev`); la compilación no deja publicar una versión `-dev`.
 
 ## Publicar
 
