@@ -62,10 +62,12 @@ pub enum Kind {
     Game,
     Camera,
     Image,
+    /// What an avatar application shares by Spout2.
+    Spout,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 5] = [Kind::Screen, Kind::Window, Kind::Game, Kind::Camera, Kind::Image];
+    pub const ALL: [Kind; 6] = [Kind::Spout, Kind::Screen, Kind::Window, Kind::Game, Kind::Camera, Kind::Image];
 
     /// The source of the engine that does it.
     pub fn engine_type(self) -> &'static str {
@@ -75,6 +77,8 @@ impl Kind {
             Kind::Game => "game_capture",
             Kind::Camera => "dshow_input",
             Kind::Image => "image_source",
+            // Our own source (motor/puente/spout.c).
+            Kind::Spout => "sharkstream_spout2",
         }
     }
 
@@ -85,6 +89,7 @@ impl Kind {
             Kind::Game => tr("Juego", "Game"),
             Kind::Camera => tr("Cámara", "Camera"),
             Kind::Image => tr("Imagen", "Image"),
+            Kind::Spout => tr("Avatar (Spout2)", "Avatar (Spout2)"),
         }
     }
 
@@ -103,6 +108,9 @@ impl Kind {
         match (self, canvas) {
             (Kind::Camera | Kind::Image, Canvas::Horizontal) => Placement { x: 0.8, y: 0.75, w: 0.35, h: 0.35 },
             (Kind::Camera | Kind::Image, Canvas::Vertical) => Placement { x: 0.5, y: 0.78, w: 0.7, h: 0.35 },
+            // The avatar: large, bottom right; in the vertical one, the lower half.
+            (Kind::Spout, Canvas::Horizontal) => Placement { x: 0.78, y: 0.6, w: 0.44, h: 0.8 },
+            (Kind::Spout, Canvas::Vertical) => Placement { x: 0.5, y: 0.74, w: 1.0, h: 0.52 },
             (_, Canvas::Horizontal) => Placement::FULL,
             (_, Canvas::Vertical) => Placement { x: 0.5, y: 0.25, w: 1.0, h: 0.5 },
         }

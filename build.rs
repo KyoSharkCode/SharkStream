@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 fn main() {
     println!("cargo:rerun-if-changed=motor/puente/puente.c");
+    println!("cargo:rerun-if-changed=motor/puente/spout.c");
     println!("cargo:rerun-if-env-changed=SHARKSTREAM_MOTOR");
     println!("cargo:rerun-if-env-changed=SHARKSTREAM_EXIGIR_MOTOR");
 
@@ -40,6 +41,7 @@ fn main() {
     let source = engine.join("obs-studio");
     cc::Build::new()
         .file(engine.join("puente").join("puente.c"))
+        .file(engine.join("puente").join("spout.c"))
         .include(source.join("libobs"))
         .include(source.join("deps").join("w32-pthreads"))
         // `obsconfig.h`, written when the engine is configured.

@@ -135,6 +135,7 @@ static int load_modules(const char *base_dir)
  * because libobs looks for its own data relative to it. With SS_VIDEO_FAILED,
  * `detail` receives the code of obs_reset_video. */
 static bool make_vertical_canvas(uint32_t width, uint32_t height);
+void ss_spout_register(void);
 
 /* Starts the engine: the horizontal canvas is `width` x `height`, the vertical
  * one the other way round. */
@@ -177,6 +178,8 @@ int ss_engine_start(const char *locale, const char *config_dir, const char *base
 
 	int loaded = load_modules(base_dir);
 	blog(LOG_INFO, "[sharkstream] %d modules loaded", loaded);
+	/* The sources of SharkStream itself. */
+	ss_spout_register();
 	if (!has_input_type("monitor_capture"))
 		return SS_MODULES_FAILED;
 

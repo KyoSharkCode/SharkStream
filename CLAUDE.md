@@ -94,8 +94,9 @@ El plan por etapas y su estado están en `README.md`.
   (`obs_sceneitem_addref`) y las devuelve antes de cerrar el motor. En la lista, la
   primera fuente es la de delante; el motor cuenta desde la de atrás. Las escenas
   guardadas antes del lienzo vertical se leen igual: sus fuentes quedan solo en H.
-- Tipos de capa: pantalla (`monitor_capture`), ventana (`window_capture`), juego
-  (`game_capture`), cámara (`dshow_input`) e imagen (`image_source`). Las opciones de
+- Tipos de capa: avatar por Spout2 (`sharkstream_spout2`, nuestra), pantalla
+  (`monitor_capture`), ventana (`window_capture`), juego (`game_capture`), cámara
+  (`dshow_input`) e imagen (`image_source`). Las opciones de
   cada una salen de las propiedades de su fuente (`ss_layer_options`).
 - Colocación: cada capa va en una caja centrada en (x, y), de `w` × `h`, todo en
   fracciones de su lienzo, con la imagen encajada sin deformarse
@@ -113,6 +114,15 @@ El plan por etapas y su estado están en `README.md`.
   dibujan en una ventanita propia (un viewport de egui) para que las vistas previas no
   los tapen. Atajos como en OBS: Ctrl+F, Ctrl+S, Ctrl+D, Ctrl+R, Ctrl+Mayús+C/V, Supr y
   las flechas.
+- Spout2 (`motor/puente/spout.c`, escrita desde cero): una fuente del motor registrada
+  por el puente al arrancar. Lee la lista de emisores (memoria compartida
+  `SpoutSenderNames`, huecos de 256 bytes), el activo (`ActiveSenderName`) y la
+  descripción del emisor (memoria con su nombre: identificador de textura compartida de
+  32 bits, ancho, alto y formato), y abre la textura en el dispositivo del motor
+  (`gs_texture_open_shared`): la imagen no pasa por el procesador. Mira el emisor cada
+  250 ms y reabre la textura si cambia. Todo ocurre en el hilo gráfico del motor (los
+  cambios de ajustes de las fuentes de vídeo también), así que no lleva candados.
+  Pendiente de probar con VSeeFace, Warudo y VNyan.
 - Icono: `assets/icons/sharkstream.*`, generado con `tools/icono/generar_icono.py` (el
   sistema de iconos de la familia, con borde coral y ondas de emisión). Va en el `.exe`
   (`winresource`, en `build.rs`) y en la ventana.

@@ -371,6 +371,7 @@ fn kind_symbol(kind: Kind) -> &'static str {
         Kind::Game => "◆",
         Kind::Camera => "◉",
         Kind::Image => "▣",
+        Kind::Spout => "✦",
     }
 }
 
@@ -470,6 +471,20 @@ fn source_details(
                 index,
                 actions,
             );
+            refresh(ui, actions);
+        }
+        Kind::Spout => {
+            let mut senders =
+                vec![Choice { name: tr("El que esté activo", "The active one").to_string(), id: String::new() }];
+            senders.extend(options("sender"));
+            choice(ui, "sender", tr("Emisor de Spout2", "Spout2 sender"), &text("sender"), &senders, index, actions);
+            ui.label(small(
+                tr(
+                    "Activa la salida Spout2 en tu app de avatar (VSeeFace, Warudo, VNyan…) y elige aquí su emisor.",
+                    "Turn on the Spout2 output in your avatar app (VSeeFace, Warudo, VNyan…) and choose its sender here.",
+                ),
+                theme::TEXTO_SECUNDARIO,
+            ));
             refresh(ui, actions);
         }
         Kind::Image => {
