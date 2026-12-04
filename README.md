@@ -4,9 +4,10 @@ Aplicación para transmitir en directo y grabar en Windows, pensada para VTubers
 de contenido. Gratuita y de código abierto. Forma parte de
 [SharkTools](https://github.com/KyoSharkCode/SharkTools), la familia de aplicaciones Shark.
 
-> **En desarrollo.** Todavía no hay una versión publicada. Las compilaciones de prueba
-> salen del flujo «Compilación» (pestaña *Actions*): la descarga `SharkStream-windows-x64`
-> trae la aplicación lista para abrir (`bin\64bit\SharkStream.exe`). El plan está más abajo.
+> **Descarga:** <https://kyosharkcode.github.io/SharkStream/> (versión temprana, para
+> Windows 10 y 11 de 64 bits). Las compilaciones de prueba salen del flujo «Compilación»
+> (pestaña *Actions*): la descarga `SharkStream-windows-x64` trae la aplicación lista para
+> abrir (`bin\64bit\SharkStream.exe`).
 
 ## Qué será
 

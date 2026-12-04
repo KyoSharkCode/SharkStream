@@ -160,8 +160,21 @@ El plan por etapas y su estado están en `README.md`.
 
 ## Versiones
 
-- 0.1.0: etapas 0, 1 y 2, en el commit `24c2339`. Mientras se trabaja en la siguiente, la
-  versión es `0.2.0-dev`.
+- 0.1.0: la primera versión que se publica, «lo mínimo» que pidió Kyo: grabar y
+  transmitir en Twitch con la cuenta conectada, la ventana definitiva, escenas con los
+  lienzos horizontal y vertical, mover y transformar con el ratón, y Spout2. Se distribuye
+  como carpeta comprimida (todavía sin instalador). Mientras se trabaja en la siguiente,
+  la versión pasa a ser `0.2.0-dev`.
+
+## Publicar
+
+- La web de descarga es `web/` (como la de SharkTools: mismo estilo y misma lógica, que
+  busca la última versión en GitHub Releases y ofrece su instalador o, mientras no haya,
+  su `.zip`). La publica en GitHub Pages el flujo `pages.yml` al cambiar `web/` en `main`
+  (Pages tiene que estar activado con la fuente «GitHub Actions»).
+- Al publicar una versión en GitHub Releases (etiqueta `vX.Y.Z`), el flujo «Compilación»
+  compila esa versión y le adjunta `SharkStream-X.Y.Z-windows-x64.zip` (trabajo
+  «Adjuntar a la versión»). El instalador llegará en la etapa 6.
 
 ## Convenciones (las de SharkTools)
 

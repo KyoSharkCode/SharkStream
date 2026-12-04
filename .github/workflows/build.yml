@@ -5,6 +5,9 @@ on:
     branches: [main, "claude/**"]
   pull_request:
   workflow_dispatch:
+  # Al publicar una versión en GitHub Releases, se compila y se le adjunta el .zip.
+  release:
+    types: [published]
 
 jobs:
   # Las pruebas de lo que no toca el motor (textos, carpetas, registro) no
@@ -132,3 +135,28 @@ jobs:
           name: SharkStream-windows-x64
           path: dist/SharkStream
           if-no-files-found: error
+
+  # Al publicar una versión: la carpeta de la aplicación, comprimida, se adjunta a ella.
+  adjuntar:
+    name: Adjuntar a la versión
+    if: github.event_name == 'release'
+    needs: aplicacion
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Bajar la aplicación
+        uses: actions/download-artifact@v4
+        with:
+          name: SharkStream-windows-x64
+          path: SharkStream
+
+      - name: Comprimir y adjuntar
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ETIQUETA: ${{ github.event.release.tag_name }}
+        run: |
+          version="${ETIQUETA#v}"
+          archivo="SharkStream-${version}-windows-x64.zip"
+          zip -qr "$archivo" SharkStream
+          gh release upload "$ETIQUETA" "$archivo" --clobber --repo "$GITHUB_REPOSITORY"
