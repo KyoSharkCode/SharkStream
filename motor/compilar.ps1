@@ -1,0 +1,158 @@
+# Compila el motor de SharkStream: libobs y los módulos que usamos, sin la
+# interfaz de OBS (sin Qt), y deja el resultado listo para usar en motor/salida.
+#
+#   pwsh motor/compilar.ps1
+#
+# Necesita Windows de 64 bits, Visual Studio 2026 (C++ de escritorio y el SDK de
+# Windows 10.0.26100), CMake 3.28 o posterior, Git y PowerShell 7. Las bibliotecas
+# de las que depende el motor (FFmpeg, x264, curl…) las descarga la propia
+# configuración de OBS, ya compiladas, en motor/obs-studio/.deps.
+#
+# El código de motor/obs-studio no se modifica: aquí solo se elige qué se compila.
+
+[CmdletBinding()]
+param(
+    [ValidateSet('RelWithDebInfo', 'Release', 'Debug')]
+    [string] $Configuracion = 'RelWithDebInfo',
+    # Carpeta de salida (por defecto, motor/salida).
+    [string] $Salida = (Join-Path $PSScriptRoot 'salida')
+)
+
+$ErrorActionPreference = 'Stop'
+
+$obs = Join-Path $PSScriptRoot 'obs-studio'
+$version = (Get-Content (Join-Path $PSScriptRoot 'version.txt') -Raw).Trim()
+$compilacion = Join-Path $obs 'build_x64'
+
+# Lo que se compila. Cada módulo arrastra a sus ayudantes (el de captura, por
+# ejemplo, a graphics-hook e inject-helper, también en 32 bits).
+$objetivos = @(
+    # Núcleo: el motor, su dibujado por Direct3D 11 y la captura moderna de Windows.
+    'libobs', 'libobs-d3d11', 'libobs-winrt',
+    # Fuentes: pantalla, ventana y juego; audio; cámaras; imágenes; texto.
+    'win-capture', 'win-wasapi', 'win-dshow', 'image-source', 'obs-text',
+    # Filtros y transiciones.
+    'obs-filters', 'obs-transitions',
+    # Codificadores (NVENC, AMF y FFmpeg; QuickSync; x264) y sus comprobadores.
+    'obs-ffmpeg', 'obs-ffmpeg-mux', 'obs-amf-test',
+    'obs-nvenc', 'obs-nvenc-test',
+    'obs-qsv11', 'obs-qsv-test',
+    'obs-x264',
+    # Salidas (RTMP y grabación) y la lista de servicios de directo.
+    'obs-outputs', 'rtmp-services'
+)
+
+function Ejecutar {
+    param([string] $Programa, [string[]] $Argumentos)
+    Write-Host "> $Programa $($Argumentos -join ' ')"
+    & $Programa @Argumentos
+    if ($LASTEXITCODE -ne 0) { throw "$Programa terminó con el código $LASTEXITCODE" }
+}
+
+if (-not (Test-Path (Join-Path $obs 'CMakeLists.txt'))) {
+    throw 'Falta el motor. Ejecuta: git submodule update --init --recursive --depth 1'
+}
+
+# Los submódulos del propio OBS: su configuración los exige aunque aquí no se
+# compilen todos (la fuente de navegador llegará en otra etapa).
+if (-not (Test-Path (Join-Path $obs 'deps/libdshowcapture/src/CMakeLists.txt')) -or
+    -not (Test-Path (Join-Path $obs 'plugins/obs-browser/CMakeLists.txt')) -or
+    -not (Test-Path (Join-Path $obs 'plugins/obs-websocket/CMakeLists.txt'))) {
+    Ejecutar git @('-C', $obs, 'submodule', 'update', '--init', '--recursive', '--depth', '1')
+}
+
+# OBS saca su versión de la etiqueta de Git, y el submódulo se descarga sin
+# etiquetas. La configuración principal la recibe por OBS_VERSION_OVERRIDE, pero la
+# de 32 bits que lanza por su cuenta (para los ayudantes de captura) no: se le deja
+# la etiqueta puesta en la copia local.
+$descrita = (git -C $obs describe --always --tags 2>$null)
+if ("$descrita" -notlike "$version*") {
+    Ejecutar git @('-C', $obs, 'tag', '-f', $version, 'HEAD')
+}
+
+Push-Location $obs
+try {
+    Write-Host "== Configurar el motor (OBS $version) =="
+    Ejecutar cmake @(
+        '--preset', 'windows-x64',
+        "-DOBS_VERSION_OVERRIDE=$version",
+        # Sin la interfaz de OBS ni lo que depende de ella.
+        '-DENABLE_FRONTEND=OFF',
+        '-DENABLE_SCRIPTING=OFF',
+        '-DENABLE_VST=OFF',
+        # Todavía no: la fuente de navegador (CEF).
+        '-DENABLE_BROWSER=OFF',
+        # Hardware y salidas que SharkStream no usa.
+        '-DENABLE_AJA=OFF',
+        '-DENABLE_DECKLINK=OFF',
+        '-DENABLE_VLC=OFF',
+        '-DENABLE_WEBRTC=OFF',
+        # Nada de llamar a los servidores de OBS para actualizar listas.
+        '-DENABLE_SERVICE_UPDATES=OFF',
+        '-DENABLE_COMPAT_UPDATES=OFF'
+    )
+
+    Write-Host '== Compilar =='
+    Ejecutar cmake (@('--build', $compilacion, '--config', $Configuracion, '--parallel', '--target') +
+        $objetivos + @('--', '/consoleLoggerParameters:Summary', '/noLogo'))
+}
+finally {
+    Pop-Location
+}
+
+Write-Host '== Reunir el resultado =='
+$origen = Join-Path $compilacion "rundir/$Configuracion"
+if (-not (Test-Path $origen)) { throw "No existe ${origen}: la compilación no dejó nada" }
+
+if (Test-Path $Salida) { Remove-Item $Salida -Recurse -Force }
+New-Item -ItemType Directory -Force $Salida | Out-Null
+Copy-Item (Join-Path $origen '*') $Salida -Recurse
+
+# Los símbolos de depuración pesan mucho y no hacen falta para usar el motor.
+Get-ChildItem $Salida -Recurse -Filter '*.pdb' | Remove-Item -Force
+
+# Las bibliotecas de terceros de las que dependen el motor y sus módulos. En OBS
+# las reúne su interfaz, que aquí no se compila.
+$dependencias = Get-ChildItem (Join-Path $obs '.deps') -Directory |
+    Where-Object { $_.Name -like 'obs-deps-*-x64' -and $_.Name -notlike '*qt6*' } |
+    Select-Object -First 1
+if (-not $dependencias) { throw 'No se encontraron las dependencias descargadas (.deps/obs-deps-*-x64)' }
+$binarios = Join-Path $Salida 'bin/64bit'
+New-Item -ItemType Directory -Force $binarios | Out-Null
+Copy-Item (Join-Path $dependencias.FullName 'bin/*.dll') $binarios
+
+# Para enlazar la aplicación con el motor: la biblioteca de importación y la
+# cabecera que genera la configuración.
+$enlace = Join-Path $Salida 'lib'
+New-Item -ItemType Directory -Force $enlace | Out-Null
+$obsLib = Get-ChildItem (Join-Path $compilacion 'libobs') -Recurse -Filter 'obs.lib' |
+    Where-Object { $_.FullName -like "*$Configuracion*" } | Select-Object -First 1
+if (-not $obsLib) { throw 'No se encontró obs.lib' }
+Copy-Item $obsLib.FullName $enlace
+$obsConfig = Join-Path $compilacion 'config/obsconfig.h'
+if (Test-Path $obsConfig) {
+    New-Item -ItemType Directory -Force (Join-Path $Salida 'include') | Out-Null
+    Copy-Item $obsConfig (Join-Path $Salida 'include')
+}
+
+# Los textos legales del motor viajan con él.
+Copy-Item (Join-Path $obs 'COPYING') (Join-Path $Salida 'LICENCIA-OBS.txt')
+Copy-Item (Join-Path $obs 'AUTHORS') (Join-Path $Salida 'AUTORES-OBS.txt')
+Set-Content (Join-Path $Salida 'VERSION-MOTOR.txt') "OBS Studio $version ($(git -C $obs rev-parse HEAD))"
+
+# Comprobación: que esté lo imprescindible, esté donde esté.
+$imprescindibles = @(
+    'obs.dll', 'libobs-d3d11.dll', 'libobs-winrt.dll', 'default.effect',
+    'win-capture.dll', 'graphics-hook64.dll', 'graphics-hook32.dll', 'inject-helper64.exe',
+    'win-wasapi.dll', 'win-dshow.dll', 'image-source.dll', 'obs-text.dll',
+    'obs-filters.dll', 'obs-transitions.dll',
+    'obs-ffmpeg.dll', 'obs-ffmpeg-mux.exe', 'obs-nvenc.dll', 'obs-qsv11.dll', 'obs-x264.dll',
+    'obs-outputs.dll', 'rtmp-services.dll'
+)
+$nombres = Get-ChildItem $Salida -Recurse -File | ForEach-Object { $_.Name }
+$faltan = $imprescindibles | Where-Object { $_ -notin $nombres }
+if (-not ($nombres | Where-Object { $_ -like 'avcodec-*.dll' })) { $faltan += 'avcodec-*.dll (FFmpeg)' }
+if ($faltan) { throw "Faltan en el motor compilado: $($faltan -join ', ')" }
+
+$megas = [math]::Round((Get-ChildItem $Salida -Recurse -File | Measure-Object Length -Sum).Sum / 1MB, 1)
+Write-Host "Motor listo en $Salida ($megas MB, $($nombres.Count) archivos)"

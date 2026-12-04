@@ -1,0 +1,814 @@
+//! The window of SharkStream, as designed (approved mockup v2):
+//!
+//! ```text
+//! cabecera:  SharkStream                                     cuenta de Twitch
+//! izquierda: escenas y fuentes (H y V)   centro: lienzo horizontal | vertical
+//!                                                mezclador         | actividad
+//! derecha:   información del directo y la fuente elegida
+//! pie:       ajustes · rendimiento · cámara virtual · grabar (H/V) · directo
+//! ```
+//!
+//! - `mod.rs`: the window, the previews, the recording and the bars.
+//! - `live.rs`: the stream and the Twitch account.
+//! - `canvas_edit.rs`: choosing, moving and resizing sources on the previews.
+//! - `menus.rs`: the floating menus (adding a source, quick transformations).
+//! - `mixer.rs`: the mixer.
+//! - `scenes_panel.rs`: the scenes and sources (left) and the chosen source (right).
+//! - `settings_page.rs`: the settings, shown in the place of the previews.
+
+mod canvas_edit;
+mod live;
+mod menus;
+mod mixer;
+mod scenes_panel;
+mod settings_page;
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use eframe::egui::{self, pos2, vec2, Align, Color32, Layout, Rect, RichText, Stroke, StrokeKind, Ui};
+
+use sharkstream::i18n::{tr, trf};
+use sharkstream::scenes::{Canvas, Collection, Placement, Transform};
+use sharkstream::settings::Settings;
+use sharkstream::twitch::Twitch;
+use sharkstream::{log, paths};
+
+use crate::engine::{Encoder, Engine, EngineError, Performance, Sound, FPS, HEIGHT, WIDTH};
+#[cfg(windows)]
+use crate::preview::{Area, Preview};
+use crate::stage::Stage;
+use crate::theme;
+use crate::widgets::{self, ButtonKind};
+
+use live::{Account, Live};
+use scenes_panel::PanelState;
+use settings_page::Lists;
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+fn small(text: impl Into<String>, color: Color32) -> RichText {
+    RichText::new(text).font(theme::body(theme::TAM_TEXTO_PEQUENO)).color(color)
+}
+
+/// The lowest level the meters show, in dB: below it, silence.
+const METER_FLOOR_DB: f32 = -60.0;
+/// How fast the meters fall, in dB per second.
+const METER_FALL_DB: f32 = 20.0;
+
+/// The width of the side columns.
+const LEFT_WIDTH: f32 = 270.0;
+const RIGHT_WIDTH: f32 = 300.0;
+/// The space between the blocks of the window.
+const GAP: f32 = 14.0;
+
+/// Where the recording is.
+enum Recording {
+    Off,
+    On {
+        file: PathBuf,
+        since: Instant,
+    },
+    /// Stopped, while the engine finishes writing the file.
+    Saving {
+        file: PathBuf,
+    },
+}
+
+/// What happened last (a recording, a stream), shown in the bottom bar.
+enum Notice {
+    Saved(PathBuf),
+    Info(String),
+    Failed(String),
+}
+
+/// What fills the middle of the window.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Preview,
+    Settings,
+}
+
+pub struct SharkStreamApp {
+    // The previews are declared before the engine so they are dropped first.
+    #[cfg(windows)]
+    previews: [Option<Preview>; 2],
+    /// A preview that could not be created is not tried on every frame.
+    #[cfg(windows)]
+    preview_failed: [bool; 2],
+    engine: Result<Engine, EngineError>,
+    /// The scenes, built in the engine (none if the engine did not start).
+    stage: Option<Stage>,
+    panel: PanelState,
+    encoder: Option<Encoder>,
+    settings: Settings,
+    page: Page,
+    /// The devices offered in the settings.
+    lists: Lists,
+    twitch: Twitch,
+    account: Account,
+    /// Why connecting the account failed, shown in the settings.
+    account_error: Option<String>,
+    recording: Recording,
+    live: Live,
+    notice: Option<Notice>,
+    /// The window was asked to close during a recording or a stream: it closes
+    /// once both have ended.
+    close_when_done: bool,
+    /// The level shown by each meter (0 to 1), which falls slowly.
+    levels: [f32; 2],
+    last_frame: Instant,
+    /// How the engine is doing, read once a second.
+    performance: Performance,
+    performance_read: Instant,
+    /// Where the recordings go (asked to Windows once).
+    recordings_dir: PathBuf,
+    /// A volume was changed and is saved once the mouse lets go.
+    volume_unsaved: bool,
+    /// A source being moved or resized on a preview.
+    drag: Option<canvas_edit::Drag>,
+    /// The floating menu on screen, if any.
+    menu: Option<menus::OpenMenu>,
+    /// A copied placement and transform, to paste on another source.
+    transform_clipboard: Option<(Placement, Transform)>,
+}
+
+impl SharkStreamApp {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        theme::install(&cc.egui_ctx);
+
+        let settings = Settings::load();
+        let engine = Engine::start();
+        let stage = engine.as_ref().ok().map(|engine| {
+            // The first time, one scene with the screen (the monitor chosen before scenes existed).
+            let collection = Collection::load().unwrap_or_else(|| Collection::first(&settings.monitor));
+            Stage::build(engine, collection)
+        });
+        let encoder = engine.as_ref().ok().and_then(|engine| {
+            engine.start_sound(&settings.desktop_device, &settings.microphone_device);
+            engine.set_volume(Sound::Desktop, settings.desktop_volume);
+            engine.set_volume(Sound::Microphone, settings.microphone_volume);
+            let encoder = engine.encoder();
+            match encoder {
+                Some(encoder) => log::info(&format!("Codificador de video: {}", encoder.name())),
+                None => log::error("No hay ningún codificador de video"),
+            }
+            encoder
+        });
+        Self {
+            #[cfg(windows)]
+            previews: [None, None],
+            #[cfg(windows)]
+            preview_failed: [false, false],
+            engine,
+            stage,
+            panel: PanelState::default(),
+            encoder,
+            settings,
+            page: Page::Preview,
+            lists: Lists::default(),
+            twitch: Twitch::start(),
+            account: Account::Checking,
+            account_error: None,
+            recording: Recording::Off,
+            live: Live::Off,
+            notice: None,
+            close_when_done: false,
+            levels: [0.0; 2],
+            last_frame: Instant::now(),
+            performance: Performance::default(),
+            performance_read: Instant::now() - Duration::from_secs(5),
+            recordings_dir: paths::recordings_dir(),
+            volume_unsaved: false,
+            drag: None,
+            menu: None,
+            transform_clipboard: None,
+        }
+    }
+
+    /// Whether recording and streaming can be used.
+    fn ready(&self) -> bool {
+        self.engine.is_ok() && self.encoder.is_some()
+    }
+
+    fn record_canvas(&self) -> Canvas {
+        if self.settings.record_vertical {
+            Canvas::Vertical
+        } else {
+            Canvas::Horizontal
+        }
+    }
+
+    // ---- Recording ----
+
+    fn start_recording(&mut self) {
+        let Ok(engine) = &self.engine else { return };
+        self.notice = None;
+        match engine.start_recording(&self.recordings_dir, self.record_canvas()) {
+            Ok(file) => self.recording = Recording::On { file, since: Instant::now() },
+            Err(error) => self.notice = Some(Notice::Failed(error.message())),
+        }
+    }
+
+    fn stop_recording(&mut self) {
+        let Ok(engine) = &self.engine else { return };
+        if let Recording::On { file, .. } = std::mem::replace(&mut self.recording, Recording::Off) {
+            engine.stop_recording();
+            self.recording = Recording::Saving { file };
+        }
+    }
+
+    /// Notices when the engine has finished a recording, asked or not.
+    fn follow_recording(&mut self) {
+        let Ok(engine) = &self.engine else { return };
+        if matches!(self.recording, Recording::Off) || engine.recording() {
+            return;
+        }
+        let file = match std::mem::replace(&mut self.recording, Recording::Off) {
+            Recording::On { file, .. } | Recording::Saving { file } => file,
+            Recording::Off => return,
+        };
+        self.notice = Some(match engine.recording_end() {
+            Ok(()) => {
+                log::info(&format!("Grabación guardada: {}", file.display()));
+                Notice::Saved(file)
+            }
+            Err(error) => Notice::Failed(error.message()),
+        });
+    }
+
+    // ---- Closing ----
+
+    /// Closing the window during a recording or a stream first ends them (and
+    /// saves the recording).
+    fn guard_close(&mut self, ctx: &egui::Context) {
+        let busy = !matches!(self.recording, Recording::Off) || !self.live.is_off();
+        if ctx.input(|input| input.viewport().close_requested()) && busy {
+            log::info("Cerrar pedido durante una grabación o un directo: primero terminan");
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.close_when_done = true;
+            self.stop_recording();
+            self.stop_stream();
+        }
+        if self.close_when_done && !busy {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    /// Lets the meters rise at once and fall slowly; reads how the engine is
+    /// doing once a second.
+    fn update_levels(&mut self) {
+        let elapsed = self.last_frame.elapsed().as_secs_f32();
+        self.last_frame = Instant::now();
+        let Ok(engine) = &self.engine else { return };
+        let fall = elapsed * METER_FALL_DB / -METER_FLOOR_DB;
+        for (shown, sound) in self.levels.iter_mut().zip(Sound::ALL) {
+            let peak = engine.peak(sound);
+            let level = if peak.is_finite() { (1.0 - peak / METER_FLOOR_DB).clamp(0.0, 1.0) } else { 0.0 };
+            *shown = level.max(*shown - fall);
+        }
+        if self.performance_read.elapsed() >= Duration::from_secs(1) {
+            self.performance = engine.performance();
+            self.performance_read = Instant::now();
+        }
+    }
+
+    fn toggle_settings(&mut self) {
+        self.page = match self.page {
+            Page::Preview => {
+                self.refresh_lists();
+                Page::Settings
+            }
+            Page::Settings => Page::Preview,
+        };
+    }
+
+    // ---- Header ----
+
+    fn header(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            ui.label(RichText::new("SharkStream").font(theme::bold(19.0)).color(theme::TEXTO));
+            ui.label(small(VERSION, theme::TEXTO_SECUNDARIO));
+            if self.engine.is_err() {
+                ui.label(small(tr("Motor detenido", "Engine stopped"), theme::ERROR));
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let (dot, text) = match &self.account {
+                    Account::Connected { login } => (theme::ACENTO, login.clone()),
+                    Account::Checking => (theme::TEXTO_SECUNDARIO, tr("Comprobando…", "Checking…").to_string()),
+                    _ => (theme::TEXTO_SECUNDARIO, tr("Sin conectar", "Not connected").to_string()),
+                };
+                let response = account_chip(ui, dot, &text);
+                if response.clicked() {
+                    self.page = Page::Settings;
+                    self.refresh_lists();
+                }
+            });
+        });
+    }
+
+    // ---- Bottom bar ----
+
+    fn footer(&mut self, ui: &mut Ui) {
+        ui.horizontal_centered(|ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            let settings_open = self.page == Page::Settings;
+            let hint = if settings_open {
+                tr("Volver a la vista previa", "Back to the preview")
+            } else {
+                tr("Ajustes", "Settings")
+            };
+            if widgets::button(ui, if settings_open { "←" } else { "⚙" }, ButtonKind::Plain, true)
+                .on_hover_text(hint)
+                .clicked()
+            {
+                self.toggle_settings();
+            }
+            if widgets::text_button(ui, tr("Registro", "Log"), theme::TEXTO_SECUNDARIO)
+                .on_hover_text(tr(
+                    "El registro cuenta qué hizo SharkStream. Sirve para reportar un fallo.",
+                    "The log tells what SharkStream did. It helps to report a problem.",
+                ))
+                .clicked()
+            {
+                open_log();
+            }
+            self.notice_line(ui);
+
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                self.live_controls(ui);
+                self.record_controls(ui);
+                self.virtual_camera(ui);
+                self.performance_box(ui);
+            });
+        });
+    }
+
+    /// What happened last, in one line.
+    fn notice_line(&mut self, ui: &mut Ui) {
+        let Some(notice) = &self.notice else { return };
+        let mut open = None;
+        match notice {
+            Notice::Saved(file) => {
+                let name = file.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+                ui.label(small(trf("Guardada: {}", "Saved: {}", &[&name]), theme::TEXTO));
+                if widgets::text_button(ui, tr("Mostrar", "Show"), theme::ACENTO).clicked() {
+                    open = Some(file.clone());
+                }
+            }
+            Notice::Info(message) => {
+                ui.label(small(message, theme::TEXTO));
+            }
+            Notice::Failed(message) => {
+                ui.label(small(message, theme::ERROR));
+            }
+        }
+        if let Some(file) = open {
+            show_in_folder(&file);
+        }
+    }
+
+    fn performance_box(&self, ui: &mut Ui) {
+        if self.engine.is_err() {
+            return;
+        }
+        let performance = self.performance;
+        let lagged =
+            if performance.total > 0 { performance.lagged as f64 * 100.0 / performance.total as f64 } else { 0.0 };
+        egui::Frame::NONE
+            .fill(theme::FONDO)
+            .stroke(Stroke::new(1.0, theme::BORDE))
+            .corner_radius(theme::RADIO)
+            .inner_margin(egui::Margin::symmetric(12, 7))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    let stat = |ui: &mut Ui, label: &str, value: String, color: Color32| {
+                        ui.label(small(label, theme::TEXTO_SECUNDARIO));
+                        ui.label(RichText::new(value).font(theme::bold(theme::TAM_TEXTO_PEQUENO)).color(color));
+                        ui.add_space(6.0);
+                    };
+                    stat(ui, "CPU", format!("{:.0} %", performance.cpu), theme::TEXTO);
+                    stat(ui, "fps", format!("{:.0}", performance.fps), theme::TEXTO);
+                    let color = if lagged >= 0.5 { theme::AVISO } else { theme::TEXTO };
+                    stat(ui, tr("Retrasados", "Lagged"), format!("{lagged:.1} %"), color);
+                    if let Some(encoder) = self.encoder {
+                        ui.label(small(encoder.name(), theme::TEXTO_SECUNDARIO));
+                    }
+                })
+                .response
+                .on_hover_text(tr(
+                    "Retrasados: fotogramas que el motor no llegó a componer a tiempo.",
+                    "Lagged: frames the engine could not compose in time.",
+                ));
+            });
+    }
+
+    fn virtual_camera(&self, ui: &mut Ui) {
+        widgets::button(ui, tr("Cámara virtual", "Virtual camera"), ButtonKind::Plain, false).on_hover_text(tr(
+            "Llega en un próximo paso, para cada lienzo.",
+            "Coming in a next step, for each canvas.",
+        ));
+    }
+
+    fn record_controls(&mut self, ui: &mut Ui) {
+        let ready = self.ready();
+        // The canvas to record: the buttons go right to left.
+        let idle = matches!(self.recording, Recording::Off);
+        for canvas in [Canvas::Vertical, Canvas::Horizontal] {
+            let chosen = self.record_canvas() == canvas;
+            let hint = trf("Grabar el lienzo {}", "Record the {} canvas", &[&canvas.name().to_lowercase()]);
+            let response = ui.add_enabled(idle, |ui: &mut Ui| widgets::chip(ui, canvas.letter(), chosen, &hint));
+            if response.clicked() && idle {
+                self.settings.record_vertical = canvas == Canvas::Vertical;
+                self.settings.save();
+            }
+        }
+        match &self.recording {
+            Recording::Off => {
+                let hint = trf(
+                    "Graba en MP4 en la carpeta {}",
+                    "Records MP4 into the folder {}",
+                    &[&self.recordings_dir.display().to_string()],
+                );
+                if widgets::button(ui, tr("Grabar", "Record"), ButtonKind::Plain, ready).on_hover_text(hint).clicked() {
+                    self.start_recording();
+                }
+            }
+            Recording::On { since, .. } => {
+                let text = trf("Grabando {}", "Recording {}", &[&clock(since.elapsed())]);
+                if widgets::button(ui, &text, ButtonKind::Stop, true).on_hover_text(tr("Detener", "Stop")).clicked() {
+                    self.stop_recording();
+                }
+            }
+            Recording::Saving { .. } => {
+                widgets::button(ui, tr("Guardando…", "Saving…"), ButtonKind::Plain, false);
+            }
+        }
+    }
+
+    // ---- The middle: the two canvases, the mixer and the activity ----
+
+    fn workspace(&mut self, ui: &mut Ui, frame: &eframe::Frame) {
+        let space = ui.available_rect_before_wrap();
+        let caption = 22.0;
+        let bottom = (space.height() * 0.34).clamp(200.0, 270.0);
+        let available = (space.height() - bottom - GAP - caption).max(60.0);
+        // Both previews equally tall, side by side.
+        let ratio_h = WIDTH as f32 / HEIGHT as f32;
+        let ratio_v = HEIGHT as f32 / WIDTH as f32;
+        let height = available.min((space.width() - GAP) / (ratio_h + ratio_v));
+        let (width_h, width_v) = (height * ratio_h, height * ratio_v);
+        let left = space.left() + ((space.width() - width_h - width_v - GAP) / 2.0).max(0.0);
+        let top = space.top();
+
+        let columns = [(Canvas::Horizontal, left, width_h), (Canvas::Vertical, left + width_h + GAP, width_v)];
+        for (canvas, x, width) in columns {
+            let caption_rect = Rect::from_min_size(pos2(x, top), vec2(width, caption));
+            self.canvas_caption(ui, caption_rect, canvas);
+            let canvas_rect = Rect::from_min_size(pos2(x, top + caption), vec2(width, height));
+            ui.painter().rect(
+                canvas_rect.expand(1.0),
+                0.0,
+                theme::PANEL,
+                Stroke::new(1.0, theme::BORDE),
+                StrokeKind::Outside,
+            );
+            self.show_canvas(ui, canvas, canvas_rect, frame);
+        }
+
+        let row_top = top + caption + height + GAP;
+        let mixer_rect = Rect::from_min_max(pos2(left, row_top), pos2(left + width_h, space.bottom()));
+        let activity_rect = Rect::from_min_max(
+            pos2(left + width_h + GAP, row_top),
+            pos2(left + width_h + GAP + width_v, space.bottom()),
+        );
+        let mut mixer_ui = ui.new_child(egui::UiBuilder::new().max_rect(mixer_rect));
+        self.mixer(&mut mixer_ui);
+        let mut activity_ui = ui.new_child(egui::UiBuilder::new().max_rect(activity_rect));
+        self.activity(&mut activity_ui);
+    }
+
+    /// The name of a canvas, its size and whether it is live.
+    fn canvas_caption(&self, ui: &mut Ui, rect: Rect, canvas: Canvas) {
+        let mut caption =
+            ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(Layout::left_to_right(Align::Center)));
+        caption.label(RichText::new(canvas.name()).font(theme::bold(theme::TAM_TEXTO)).color(theme::TEXTO));
+        let (width, height) = match canvas {
+            Canvas::Horizontal => (WIDTH, HEIGHT),
+            Canvas::Vertical => (HEIGHT, WIDTH),
+        };
+        caption.label(small(format!("{width} × {height} · {FPS} fps"), theme::TEXTO_SECUNDARIO));
+        let live_here =
+            canvas == Canvas::Horizontal && matches!(self.live, Live::On { .. } | Live::Reconnecting { .. });
+        let recording_here = !matches!(self.recording, Recording::Off) && self.record_canvas() == canvas;
+        caption.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if live_here {
+                ui.label(
+                    RichText::new(tr("● EN DIRECTO", "● LIVE"))
+                        .font(theme::bold(theme::TAM_TEXTO_PEQUENO))
+                        .color(theme::ERROR),
+                );
+            }
+            if recording_here {
+                ui.label(
+                    RichText::new(tr("● GRABANDO", "● RECORDING"))
+                        .font(theme::bold(theme::TAM_TEXTO_PEQUENO))
+                        .color(theme::ERROR),
+                );
+            }
+        });
+    }
+
+    fn show_canvas(&mut self, ui: &mut Ui, canvas: Canvas, rect: Rect, frame: &eframe::Frame) {
+        let problem = self.engine.as_ref().err().map(EngineError::message);
+        #[cfg(windows)]
+        let problem = problem.or_else(|| {
+            self.preview_failed[canvas.index() as usize]
+                .then(|| tr("No se pudo crear la vista previa.", "The preview could not be created.").to_string())
+        });
+        match problem {
+            Some(message) => {
+                self.hide_preview(canvas);
+                Self::problem(ui, rect, &message);
+            }
+            None => {
+                self.place_preview(ui, canvas, rect, frame);
+                self.edit_canvas(ui, canvas, rect);
+            }
+        }
+    }
+
+    fn hide_previews(&mut self) {
+        for canvas in Canvas::BOTH {
+            self.hide_preview(canvas);
+        }
+    }
+
+    #[cfg_attr(not(windows), allow(unused_variables))]
+    fn hide_preview(&mut self, canvas: Canvas) {
+        #[cfg(windows)]
+        if let Some(preview) = &mut self.previews[canvas.index() as usize] {
+            preview.show(false);
+        }
+    }
+
+    /// What went wrong, in the place of a preview.
+    fn problem(ui: &mut Ui, rect: Rect, message: &str) {
+        let builder = egui::UiBuilder::new().max_rect(rect.shrink(16.0)).layout(Layout::top_down(Align::Center));
+        let mut ui = ui.new_child(builder);
+        ui.add_space((rect.height() / 2.0 - 60.0).max(0.0));
+        ui.label(
+            RichText::new(tr("Algo no salió bien", "Something went wrong")).font(theme::bold(15.0)).color(theme::ERROR),
+        );
+        ui.label(RichText::new(message).font(theme::body(theme::TAM_TEXTO)).color(theme::TEXTO));
+        ui.add_space(8.0);
+        if widgets::button(&mut ui, tr("Abrir el registro", "Open the log"), ButtonKind::Primary, true).clicked() {
+            open_log();
+        }
+    }
+
+    /// Puts the window of the preview of `canvas` over `rect`.
+    #[cfg(windows)]
+    fn place_preview(&mut self, ui: &mut Ui, canvas: Canvas, rect: Rect, frame: &eframe::Frame) {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+        let slot = canvas.index() as usize;
+        // The engine wants physical pixels.
+        let scale = ui.ctx().pixels_per_point();
+        let left = (rect.left() * scale).round() as i32;
+        let top = (rect.top() * scale).round() as i32;
+        let right = (rect.right() * scale).round() as i32;
+        let bottom = (rect.bottom() * scale).round() as i32;
+        if right - left < 2 || bottom - top < 2 {
+            return;
+        }
+        let area = Area { x: left, y: top, width: (right - left) as u32, height: (bottom - top) as u32 };
+
+        if let Some(preview) = &mut self.previews[slot] {
+            preview.place(area);
+            return;
+        }
+        if self.preview_failed[slot] {
+            return;
+        }
+        let parent = match frame.window_handle().map(|handle| handle.as_raw()) {
+            Ok(RawWindowHandle::Win32(handle)) => handle.hwnd.get() as windows_sys::Win32::Foundation::HWND,
+            _ => {
+                log::error("No se pudo obtener la ventana de la aplicación");
+                self.preview_failed[slot] = true;
+                return;
+            }
+        };
+        // 0xAABBGGRR, the colour behind the canvas.
+        let [red, green, blue, _] = theme::PANEL.to_array();
+        let background = 0xFF00_0000 | (blue as u32) << 16 | (green as u32) << 8 | red as u32;
+        self.previews[slot] = Preview::new(parent, area, background, canvas);
+        self.preview_failed[slot] = self.previews[slot].is_none();
+    }
+
+    #[cfg(not(windows))]
+    fn place_preview(&mut self, _ui: &mut Ui, _canvas: Canvas, _rect: Rect, _frame: &eframe::Frame) {}
+
+    /// The activity of the channel: the place it will have.
+    fn activity(&self, ui: &mut Ui) {
+        panel_frame().show(ui, |ui| {
+            ui.set_min_size(ui.available_size());
+            ui.label(RichText::new(tr("Actividad", "Activity")).font(theme::bold(14.0)));
+            ui.add_space(4.0);
+            ui.label(small(
+                tr(
+                    "Aquí saldrán los seguidores, subs, bits, raids y canjes de Twitch. Llega en un próximo paso.",
+                    "Twitch follows, subs, bits, raids and redemptions will show here. Coming in a next step.",
+                ),
+                theme::TEXTO_SECUNDARIO,
+            ));
+        });
+    }
+}
+
+/// The frame of the blocks of the window: a raised panel with a border.
+fn panel_frame() -> egui::Frame {
+    egui::Frame::NONE
+        .fill(theme::PANEL)
+        .stroke(Stroke::new(1.0, theme::BORDE))
+        .corner_radius(theme::RADIO + 2.0)
+        .inner_margin(egui::Margin::symmetric(12, 10))
+}
+
+/// The pill with the Twitch account, top right.
+fn account_chip(ui: &mut Ui, dot: Color32, text: &str) -> egui::Response {
+    let galley = ui.painter().layout_no_wrap(text.to_string(), theme::bold(theme::TAM_TEXTO), theme::TEXTO);
+    let label =
+        ui.painter().layout_no_wrap("Twitch".to_string(), theme::body(theme::TAM_TEXTO), theme::TEXTO_SECUNDARIO);
+    let size = vec2(galley.size().x + label.size().x + 44.0, 30.0);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        let fill = if response.hovered() { theme::PANEL_ELEVADO } else { theme::PANEL };
+        ui.painter().rect(rect, 15.0, fill, Stroke::new(1.0, theme::BORDE), StrokeKind::Inside);
+        let mut x = rect.left() + 14.0;
+        ui.painter().circle_filled(pos2(x, rect.center().y), 4.0, dot);
+        x += 10.0;
+        let label_width = label.size().x;
+        ui.painter().galley(pos2(x, rect.center().y - label.size().y / 2.0), label, theme::TEXTO_SECUNDARIO);
+        x += label_width + 8.0;
+        ui.painter().galley(pos2(x, rect.center().y - galley.size().y / 2.0), galley, theme::TEXTO);
+    }
+    response
+        .on_hover_text(tr("La cuenta de Twitch, en Ajustes", "The Twitch account, in Settings"))
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A duration as a clock: 1:02:03, or 02:03 under an hour.
+fn clock(duration: Duration) -> String {
+    let seconds = duration.as_secs();
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes:02}:{seconds:02}")
+    }
+}
+
+/// Opens the folder of `file` with the file selected.
+fn show_in_folder(file: &Path) {
+    #[cfg(windows)]
+    let result = {
+        use std::os::windows::process::CommandExt;
+        // Explorer wants the path quoted after the comma, not the whole argument.
+        std::process::Command::new("explorer").raw_arg(format!("/select,\"{}\"", file.display())).spawn()
+    };
+    #[cfg(not(windows))]
+    let result = std::process::Command::new("xdg-open").arg(file.parent().unwrap_or(file)).spawn();
+    if let Err(error) = result {
+        log::warning(&format!("No se pudo abrir la carpeta: {error}"));
+    }
+}
+
+/// Opens a web page in the browser of the system.
+fn open_page(url: &str) {
+    // Only web pages: the address comes from outside (Twitch).
+    if !url.starts_with("https://") {
+        log::warning("Dirección de página no válida: no se abre");
+        return;
+    }
+    #[cfg(windows)]
+    let opened = {
+        use windows_sys::Win32::UI::Shell::ShellExecuteW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+        let wide = |text: &str| text.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+        let (operation, address) = (wide("open"), wide(url));
+        // SAFETY: the texts end in zero and live during the call. Windows opens
+        // the address with the default browser (Explorer would take the `?` and
+        // `&` of the address for a folder).
+        let result = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                operation.as_ptr(),
+                address.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        // Above 32 is success.
+        result as usize > 32
+    };
+    #[cfg(not(windows))]
+    let opened = std::process::Command::new("xdg-open").arg(url).spawn().is_ok();
+    if !opened {
+        log::warning("No se pudo abrir el navegador");
+    }
+}
+
+/// Opens the log with the program the system uses for text files.
+fn open_log() {
+    let Some(file) = log::path() else { return };
+    #[cfg(windows)]
+    let result = std::process::Command::new("explorer").arg(&file).spawn();
+    #[cfg(not(windows))]
+    let result = std::process::Command::new("xdg-open").arg(&file).spawn();
+    if let Err(error) = result {
+        log::warning(&format!("No se pudo abrir el registro: {error}"));
+    }
+}
+
+impl Drop for SharkStreamApp {
+    fn drop(&mut self) {
+        // The scenes go back to the engine before it shuts down.
+        if let (Some(stage), Ok(engine)) = (&mut self.stage, &self.engine) {
+            stage.release(engine);
+        }
+    }
+}
+
+impl eframe::App for SharkStreamApp {
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.follow_account();
+        self.follow_recording();
+        self.follow_stream();
+        self.guard_close(&ctx);
+        self.update_levels();
+        if self.page == Page::Preview {
+            self.shortcuts(&ctx);
+        }
+        // The meters, the clocks and the answers of Twitch move on their own.
+        ctx.request_repaint_after(Duration::from_millis(33));
+
+        ui.painter().rect_filled(ui.max_rect(), 0.0, theme::FONDO);
+        egui::Panel::top("cabecera")
+            .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(18, 10)))
+            .show_separator_line(true)
+            .show(ui, |ui| self.header(ui));
+        egui::Panel::bottom("pie")
+            .exact_size(62.0)
+            .frame(egui::Frame::NONE.fill(theme::PANEL).inner_margin(egui::Margin::symmetric(18, 8)))
+            .show_separator_line(true)
+            .show(ui, |ui| self.footer(ui));
+        if self.engine.is_ok() && self.page == Page::Preview {
+            egui::Panel::left("escenas")
+                .exact_size(LEFT_WIDTH)
+                .resizable(false)
+                .frame(egui::Frame::NONE.inner_margin(egui::Margin { left: 18, right: 0, top: 12, bottom: 12 }))
+                .show_separator_line(false)
+                .show(ui, |ui| self.scenes_column(ui));
+            egui::Panel::right("fuente")
+                .exact_size(RIGHT_WIDTH)
+                .resizable(false)
+                .frame(egui::Frame::NONE.inner_margin(egui::Margin { left: 0, right: 18, top: 12, bottom: 12 }))
+                .show_separator_line(false)
+                .show(ui, |ui| self.details_column(ui));
+        }
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(GAP as i8, 12)))
+            .show(ui, |ui| match self.page {
+                Page::Settings => {
+                    // The previews would cover the settings: they hide meanwhile.
+                    self.hide_previews();
+                    self.settings_page(ui);
+                }
+                Page::Preview => self.workspace(ui, frame),
+            });
+        self.show_menu(&ctx);
+    }
+
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        theme::FONDO.to_normalized_gamma_f32()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clock_shows_hours_only_when_needed() {
+        assert_eq!(clock(Duration::from_secs(0)), "00:00");
+        assert_eq!(clock(Duration::from_secs(125)), "02:05");
+        assert_eq!(clock(Duration::from_secs(3723)), "1:02:03");
+    }
+}

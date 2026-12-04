@@ -1,0 +1,184 @@
+# SharkStream
+
+Aplicación de streaming y grabación para Windows, de la familia SharkTools de KyoSumiVT.
+Kyo no es programadora: decide, diseña y prueba en su PC; el código lo escribe Claude.
+El plan por etapas y su estado están en `README.md`.
+
+## Decisiones tomadas
+
+- **Motor:** libobs (OBS Studio 33.0.3) como submódulo en `motor/obs-studio`, sin la
+  interfaz de OBS. No se modifica; ver las reglas en `motor/README.md`. A largo plazo se
+  podrán sustituir piezas por propias.
+- **Aplicación:** nativa, en Rust con egui/eframe, como SharkTools. Sin navegador embebido
+  para la interfaz.
+- **Aspecto:** el mismo que SharkTools y SharkCut. Los valores se copian de `src/theme.rs`
+  de SharkTools.
+- **Funciones propias, no plugins ajenos:** lo que en OBS es un plugin de terceros (Spout2,
+  lienzo vertical…) aquí se escribe desde cero. No se copia ni se traduce código de otros.
+- **Captura de juego:** se incluye la del motor (inyección). Falta probar cómo se lleva con
+  los anti-cheat compilada por nosotras.
+- **Obligatorio:** fuente de navegador y Spout2.
+- **Twitch es la plataforma base**, con integración nativa (cuenta, chat, título) desde
+  que haya directo. Sin servidor propio ni base de datos: la aplicación habla con Twitch
+  desde el PC de cada persona. Kick y las demás, después.
+- **Licencia:** GPL-3.0, con política de marca aparte (`MARCA.md`).
+- **La ventana** sigue la maqueta que Kyo aprobó (la v2, en su lienzo de diseño:
+  <https://claude.ai/artifact/8WxBv36MdCFbJu1DRjRqrF>): a la izquierda, escenas y fuentes;
+  en el centro, la vista previa horizontal y la vertical lado a lado, y debajo el
+  mezclador y (bajo la vertical) la actividad de Twitch; a la derecha, la información del
+  directo y la fuente elegida; abajo, ajustes, rendimiento, cámara virtual (H/V), grabar
+  (un lienzo a elegir) y el directo (los dos lienzos a la vez). Su distribución viene de
+  la que Kyo usa en OBS.
+- **Una escena, dos disposiciones:** una sola lista de escenas y de fuentes; cada fuente
+  se enciende en el lienzo horizontal (H), en el vertical (V) o en los dos, y tiene su
+  propio sitio en cada uno. Cambiar de escena cambia los dos lienzos.
+
+## Reglas
+
+- **Nada hacia OBS.** Su política exige que todo lo que se les envíe (código, issues,
+  comentarios) esté escrito por humanos. No redactar reportes ni parches para ellos.
+- **Su marca fuera.** Ni «OBS» ni su logo en el nombre, la interfaz o la imagen de la
+  aplicación; solo en créditos y licencias.
+- **Leer el código del motor antes de usarlo.** Las funciones de libobs se consultan en
+  `motor/obs-studio` (la versión fijada), no de memoria.
+- **Compilar y probar.** El motor y la aplicación solo se compilan en Windows: lo hace
+  GitHub Actions (`.github/workflows/build.yml`) y Kyo prueba el resultado en su PC
+  (RTX 5070, así que NVENC primero).
+
+## Cómo se habla con el motor
+
+- Solo `motor/puente/puente.c` incluye las cabeceras de libobs; Rust llama a sus funciones
+  `ss_…` (declaradas en `src/engine.rs`). Lo nuevo del motor se añade ahí.
+- El puente solo se enlaza con `obs.lib`: puede usar lo que exporta libobs y lo que es
+  `static inline` en sus cabeceras (`os_atomic_…`), pero no `pthread_…` (está en
+  `w32-pthreads.dll`, que no se enlaza). Aquí la sintaxis se comprueba con
+  `x86_64-w64-mingw32-gcc -fsyntax-only`, que no detecta eso: solo lo ve el enlace en GitHub.
+- Los módulos se cargan uno a uno (`obs_open_module` + `obs_init_module`): el cargador de
+  OBS 33 (`obs_load_core_modules`) se detiene en el primero que falte de su lista completa,
+  y `obs_load_all_modules` ya no hace nada. La lista está en `puente.c` y debe coincidir
+  con la de `motor/compilar.ps1`.
+- El motor busca sus datos en `../../data/libobs` desde el directorio de trabajo: la
+  aplicación se coloca en `bin\64bit` y cambia a esa carpeta al arrancar.
+- Las escenas pertenecen a un lienzo, que guarda su propia referencia: al cerrar hay que
+  retirarlas (`obs_source_remove`) antes de soltarlas.
+- La vista previa es una ventana hija sobre la que dibuja el motor (`src/preview.rs`); la
+  interfaz no puede pintar encima de ella.
+- Canales de salida del motor: 0 la imagen (la escena), 1 el sonido del equipo y 2 el
+  micrófono (`wasapi_output_capture` / `wasapi_input_capture`, con el dispositivo de Ajustes).
+  Todo lo que suena va a la mezcla 0, la que oyen la grabación y el directo.
+- Codificador de video: el primero disponible de `obs_nvenc_h264_tex`, `h264_texture_amf`,
+  `obs_qsv11_v2` y `obs_x264` (los de GPU solo se registran si la tarjeta está y funciona).
+- Grabación: salida `ffmpeg_muxer` (el proceso `obs-ffmpeg-mux`) en MP4 fragmentado, que
+  sigue siendo legible si se corta; CQP 20 o CRF 20, fotograma clave cada 2 s y AAC a
+  192 kbps. No `mp4_output`: avisa de que paró antes de terminar de escribir el archivo.
+  Sus codificadores y su salida se crean en la primera grabación y se reutilizan. Al cerrar la ventana durante una
+  grabación o un directo, primero terminan (y la grabación se guarda).
+- Directo: salida `rtmp_output` con el servicio `rtmp_common` «Twitch», servidor `auto`
+  (el más cercano, que elige Twitch). CBR a la calidad elegida (6000 kbps por omisión),
+  fotograma clave cada 2 s, AAC a 160 kbps y reconexión automática (25 intentos cada
+  2 s). Codificadores propios, aparte de los de la grabación.
+- Dispositivos de sonido: se eligen en Ajustes. Las listas salen de las propiedades de
+  las propias fuentes (`ss_list`). Vacío significa «el de Windows».
+- Lienzos: el horizontal es el lienzo principal del motor (1920 × 1080, el que mezcla el
+  sonido); el vertical (1080 × 1920) lo crea el puente con `obs_canvas_create_private`
+  (`ACTIVATE | SCENE_REF`, sin `MIX_AUDIO`, para no mezclar el sonido dos veces). Cada
+  vista previa dibuja su lienzo (`obs_render_canvas_texture_src_color_only` para el
+  vertical). La grabación toma el vídeo del lienzo elegido (`obs_canvas_get_video`); el
+  directo, por ahora, solo el horizontal.
+- Escenas y fuentes: la descripción guardada es `src/scenes.rs` (`escenas.json`); el
+  escenario (`src/stage.rs`) las construye en el motor y aplica cada cambio a las dos
+  cosas a la vez. Cada escena son dos escenas del motor, una en cada lienzo
+  (`obs_canvas_scene_create`); cada fuente es una sola fuente privada
+  (`obs_source_create_private`) metida en las dos, con una capa en cada lienzo (su
+  visibilidad y su sitio). Rust guarda una referencia a cada fuente y a cada capa
+  (`obs_sceneitem_addref`) y las devuelve antes de cerrar el motor. En la lista, la
+  primera fuente es la de delante; el motor cuenta desde la de atrás. Las escenas
+  guardadas antes del lienzo vertical se leen igual: sus fuentes quedan solo en H.
+- Tipos de capa: avatar por Spout2 (`sharkstream_spout2`, nuestra), pantalla
+  (`monitor_capture`), ventana (`window_capture`), juego (`game_capture`), cámara
+  (`dshow_input`) e imagen (`image_source`). Las opciones de
+  cada una salen de las propiedades de su fuente (`ss_layer_options`).
+- Colocación: cada capa va en una caja centrada en (x, y), de `w` × `h`, todo en
+  fracciones de su lienzo, con la imagen encajada sin deformarse
+  (`OBS_BOUNDS_SCALE_INNER`).
+- Ratón en las vistas previas (`src/app/canvas_edit.rs`): las vistas previas dejan pasar
+  el ratón a la interfaz (`HTTRANSPARENT`), que elige, mueve (con imán a bordes y
+  centro) y redimensiona por las esquinas sin deformar. Al soltar, la caja queda igual
+  que la imagen. El recuadro de la fuente elegida lo dibuja el motor
+  (`ss_preview_set_box`), porque la interfaz no puede pintar encima.
+- Transformaciones (`Transform` en `src/scenes.rs`, una por lienzo): giro de 90 en 90,
+  volteos (escala negativa: con caja, el motor solo mira su signo) y estirar
+  (`OBS_BOUNDS_STRETCH`). De lado, el puente da al motor la caja al revés, porque encaja
+  antes de girar.
+- Menús flotantes (`src/app/menus.rs`): el «+» y el clic derecho sobre una fuente se
+  dibujan en una ventanita propia (un viewport de egui) para que las vistas previas no
+  los tapen. Atajos como en OBS: Ctrl+F, Ctrl+S, Ctrl+D, Ctrl+R, Ctrl+Mayús+C/V, Supr y
+  las flechas.
+- Spout2 (`motor/puente/spout.c`, escrita desde cero): una fuente del motor registrada
+  por el puente al arrancar. Lee la lista de emisores (memoria compartida
+  `SpoutSenderNames`, huecos de 256 bytes), el activo (`ActiveSenderName`) y la
+  descripción del emisor (memoria con su nombre: identificador de textura compartida de
+  32 bits, ancho, alto y formato), y abre la textura en el dispositivo del motor
+  (`gs_texture_open_shared`): la imagen no pasa por el procesador. Mira el emisor cada
+  250 ms y reabre la textura si cambia. Todo ocurre en el hilo gráfico del motor (los
+  cambios de ajustes de las fuentes de vídeo también), así que no lleva candados.
+  Pendiente de probar con VSeeFace, Warudo y VNyan.
+- Icono: `assets/icons/sharkstream.*`, generado con `tools/icono/generar_icono.py` (el
+  sistema de iconos de la familia, con borde coral y ondas de emisión). Va en el `.exe`
+  (`winresource`, en `build.rs`) y en la ventana.
+- `SharkStream.exe --probar-motor` arranca el motor sin ventana, monta una escena con una
+  fuente de cada tipo (sin guardar nada), graba tres segundos de cada lienzo y falla si el archivo no
+  queda escrito o si el registro tiene algún error; lo ejecuta el
+  flujo de GitHub (allí no hay GPU: graba con x264). Aquí (Linux) solo se puede comprobar
+  con `cargo test` y `cargo check --target x86_64-pc-windows-gnu`.
+- Pendiente para el instalador: el motor necesita el Visual C++ Redistributable.
+- La ventana está en `src/app/`: `mod.rs` (la distribución, las vistas previas, la
+  grabación y las barras), `live.rs` (directo y cuenta), `mixer.rs` (mezclador),
+  `scenes_panel.rs` (escenas y fuentes a la izquierda, la fuente elegida a la derecha) y
+  `settings_page.rs` (Ajustes). Los ajustes ocupan el sitio de las vistas previas, que se
+  ocultan: son ventanas aparte y los taparían.
+- Pasos de la etapa 3 que faltan: mezclador con más
+  sonidos, pistas 1–6 y VOD de Twitch; información del directo y actividad (EventSub,
+  hará falta pedir más permisos a Twitch); fuente de navegador. En la ventana ya tienen
+  su sitio, con un texto que dice que llegan.
+
+## Twitch
+
+- Client ID público de la aplicación registrada por Kyo: `CLIENT_ID` en `src/twitch.rs`.
+  Es un cliente público (sin secreto), así que se conecta con el flujo de código de
+  dispositivo (`id.twitch.tv/oauth2/device` y `/token`), y se renueva con el
+  `refresh_token` sin secreto.
+- Permisos pedidos: `channel:read:stream_key`, `channel:manage:broadcast`,
+  `user:read:chat` y `user:write:chat` (estos tres para el título y el chat de etapas
+  siguientes, sin volver a pedir permiso).
+- La sesión se guarda en `twitch.dat`, cifrada con DPAPI (`src/secret.rs`). Ni los tokens
+  ni la clave de transmisión se escriben nunca en el registro.
+- Todo lo de red va en hilos propios (`ureq`); la ventana recoge los resultados con
+  `Twitch::events()` en cada fotograma.
+- En este entorno no se puede leer `dev.twitch.tv`: lo de la API se comprobó por búsqueda
+  y se programó a la defensiva. Si Twitch responde algo inesperado, sale en el registro.
+
+## Versiones
+
+- 0.1.0: la primera versión que se publica, «lo mínimo» que pidió Kyo: grabar y
+  transmitir en Twitch con la cuenta conectada, la ventana definitiva, escenas con los
+  lienzos horizontal y vertical, mover y transformar con el ratón, y Spout2. Se distribuye
+  como carpeta comprimida (todavía sin instalador). Mientras se trabaja en la siguiente,
+  la versión pasa a ser `0.2.0-dev`.
+
+## Publicar
+
+- La web de descarga es `web/` (como la de SharkTools: mismo estilo y misma lógica, que
+  busca la última versión en GitHub Releases y ofrece su instalador o, mientras no haya,
+  su `.zip`). La publica en GitHub Pages el flujo `pages.yml` al cambiar `web/` en `main`
+  (Pages tiene que estar activado con la fuente «GitHub Actions»).
+- Al publicar una versión en GitHub Releases (etiqueta `vX.Y.Z`), el flujo «Compilación»
+  compila esa versión y le adjunta `SharkStream-X.Y.Z-windows-x64.zip` (trabajo
+  «Adjuntar a la versión»). El instalador llegará en la etapa 6.
+
+## Convenciones (las de SharkTools)
+
+- Documentación, textos de la interfaz, nombres de carpetas y flujos, en español.
+- Textos de la interfaz en español e inglés.
+- Versiones en GitHub Releases con etiqueta `vX.Y.Z` e instalador de Inno Setup
+  `…-Setup.exe`, para que SharkTools pueda instalarla desde su catálogo.

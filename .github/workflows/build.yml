@@ -1,0 +1,162 @@
+name: Compilación
+
+on:
+  push:
+    branches: [main, "claude/**"]
+  pull_request:
+  workflow_dispatch:
+  # Al publicar una versión en GitHub Releases, se compila y se le adjunta el .zip.
+  release:
+    types: [published]
+
+jobs:
+  # Las pruebas de lo que no toca el motor (textos, carpetas, registro) no
+  # necesitan Windows.
+  linux:
+    name: Linux (pruebas)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Tests
+        run: cargo test
+
+  # El motor: libobs y sus módulos, sin la interfaz de OBS. Tarda, así que el
+  # resultado se guarda y solo se vuelve a compilar si cambia algo de motor/.
+  motor:
+    name: Motor (Windows)
+    # La imagen con Visual Studio 2026, la que pide la configuración de OBS 33.
+    runs-on: windows-2025-vs2026
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      # La versión exacta del motor (el commit del submódulo) forma parte de la clave.
+      - name: Versión del motor
+        id: motor
+        shell: pwsh
+        run: |
+          "commit=$(git rev-parse HEAD:motor/obs-studio)" >> $env:GITHUB_OUTPUT
+
+      - name: Motor ya compilado
+        id: guardado
+        uses: actions/cache@v4
+        with:
+          path: motor/salida
+          key: motor-x64-${{ steps.motor.outputs.commit }}-${{ hashFiles('motor/version.txt', 'motor/compilar.ps1') }}
+
+      # El módulo de cámaras necesita ATL para las herramientas 14.44, que la
+      # imagen de GitHub no trae: se añade con el instalador de Visual Studio.
+      - name: Instalar ATL
+        if: steps.guardado.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $instalador = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vs_installer.exe"
+          $argumentos = "modify --installPath `"$vs`" --add Microsoft.VisualStudio.Component.VC.14.44.17.14.ATL --quiet --norestart --nocache"
+          $proceso = Start-Process -FilePath $instalador -ArgumentList $argumentos -Wait -PassThru
+          # 3010: instalado, pero pide reiniciar.
+          if ($proceso.ExitCode -notin 0, 3010) { throw "El instalador de Visual Studio terminó con el código $($proceso.ExitCode)" }
+          if (-not (Test-Path "$vs\VC\Tools\MSVC\14.44*\atlmfc\include\atlbase.h")) { throw 'ATL no quedó instalado' }
+
+      - name: Compilar el motor
+        if: steps.guardado.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: ./motor/compilar.ps1
+
+      - name: Contenido
+        shell: pwsh
+        run: |
+          Get-Content motor/salida/VERSION-MOTOR.txt
+          Get-ChildItem motor/salida -Recurse -File |
+            ForEach-Object { '{0,10:N0}  {1}' -f $_.Length, (Resolve-Path -Relative $_.FullName) }
+
+      - name: Subir el motor
+        uses: actions/upload-artifact@v4
+        with:
+          name: SharkStream-motor-windows-x64
+          path: motor/salida
+          if-no-files-found: error
+
+  # La aplicación, enlazada con el motor y probada con él.
+  aplicacion:
+    name: Aplicación (Windows)
+    needs: motor
+    runs-on: windows-2025-vs2026
+    env:
+      # Sin el motor compilado, que la compilación falle en vez de dar un programa a medias.
+      SHARKSTREAM_EXIGIR_MOTOR: "1"
+    steps:
+      # Del motor solo hacen falta sus cabeceras: sin los submódulos del propio OBS.
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Bajar el motor
+        uses: actions/download-artifact@v4
+        with:
+          name: SharkStream-motor-windows-x64
+          path: motor/salida
+
+      - name: Tests
+        run: cargo test --release --lib
+
+      - name: Compilar
+        run: cargo build --release
+
+      # La carpeta que se reparte: la aplicación dentro de la estructura del
+      # motor (bin, core y data) y los textos legales.
+      - name: Empaquetar
+        shell: pwsh
+        run: |
+          $destino = "dist\SharkStream"
+          New-Item -ItemType Directory -Force $destino | Out-Null
+          Copy-Item motor\salida\bin, motor\salida\core, motor\salida\data $destino -Recurse
+          Copy-Item target\release\SharkStream.exe "$destino\bin\64bit\"
+          Copy-Item LICENSE, MARCA.md, motor\salida\LICENCIA-OBS.txt, motor\salida\AUTORES-OBS.txt, motor\salida\VERSION-MOTOR.txt $destino
+
+      # Arranca el motor de verdad, sin ventana, y lo cierra. El servidor no
+      # tiene tarjeta gráfica ni monitor: basta con que el motor arranque.
+      - name: Probar el motor
+        shell: pwsh
+        run: |
+          $env:SHARKSTREAM_DATOS = "$env:RUNNER_TEMP\datos"
+          $proceso = Start-Process -FilePath "dist\SharkStream\bin\64bit\SharkStream.exe" -ArgumentList "--probar-motor" -Wait -PassThru
+          if (Test-Path "$env:SHARKSTREAM_DATOS\registro.txt") { Get-Content "$env:SHARKSTREAM_DATOS\registro.txt" }
+          if ($proceso.ExitCode -ne 0) { throw "La prueba del motor terminó con el código $($proceso.ExitCode)" }
+
+      - name: Subir la aplicación
+        uses: actions/upload-artifact@v4
+        with:
+          name: SharkStream-windows-x64
+          path: dist/SharkStream
+          if-no-files-found: error
+
+  # Al publicar una versión: la carpeta de la aplicación, comprimida, se adjunta a ella.
+  adjuntar:
+    name: Adjuntar a la versión
+    if: github.event_name == 'release'
+    needs: aplicacion
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Bajar la aplicación
+        uses: actions/download-artifact@v4
+        with:
+          name: SharkStream-windows-x64
+          path: SharkStream
+
+      - name: Comprimir y adjuntar
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ETIQUETA: ${{ github.event.release.tag_name }}
+        run: |
+          version="${ETIQUETA#v}"
+          archivo="SharkStream-${version}-windows-x64.zip"
+          zip -qr "$archivo" SharkStream
+          gh release upload "$ETIQUETA" "$archivo" --clobber --repo "$GITHUB_REPOSITORY"
