@@ -46,7 +46,7 @@ respaldado por el OBS Project.**
 | 3. Escenas, fuentes y lienzo vertical | La ventana definitiva; escenas con fuentes de pantalla, ventana, juego, cámara e imagen; una escena, dos disposiciones (horizontal y vertical); mover con el ratón; mezclador con pistas y VOD de Twitch; información del directo y actividad; fuente de navegador | En curso: ventana nueva y lienzo vertical, en pruebas |
 | 4. Spout2 | Fuente propia para el avatar | En pruebas |
 | 5. Directo vertical y cámara virtual | El directo de los dos lienzos a la vez y una cámara virtual para cada uno | Pendiente |
-| 6. Estreno | Instalador y entrada en el catálogo de SharkTools | Pendiente |
+| 6. Estreno | Instalador y entrada en el catálogo de SharkTools | En curso: instalador desde la 0.1.1 |
 
 ## Compilar
 

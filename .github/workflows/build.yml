@@ -136,7 +136,44 @@ jobs:
           path: dist/SharkStream
           if-no-files-found: error
 
-  # Al publicar una versión: la carpeta de la aplicación, comprimida, se adjunta a ella.
+      # Versión del proyecto (Cargo.toml). Al publicar una versión, su etiqueta debe
+      # coincidir con ella.
+      - name: Versión
+        id: version
+        shell: pwsh
+        run: |
+          $linea = Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(\d+\.\d+\.\d+)"' | Select-Object -First 1
+          $version = $linea.Matches[0].Groups[1].Value
+          if ("${{ github.event_name }}" -eq "release" -and "${{ github.event.release.tag_name }}" -ne "v$version") {
+            throw "La etiqueta ${{ github.event.release.tag_name }} no coincide con la versión del proyecto ($version)"
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      # El instalador (Inno Setup), con el Visual C++ Redistributable de Microsoft dentro
+      # para los PC que no lo tengan.
+      - name: Instalador
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          Invoke-WebRequest -Uri "https://aka.ms/vs/17/release/vc_redist.x64.exe" -OutFile "dist\vc_redist.x64.exe"
+          & $iscc /Qp "/DAppVersion=${{ steps.version.outputs.version }}" `
+            "/DSourceDir=${{ github.workspace }}\dist\SharkStream" `
+            "/DVCRedist=${{ github.workspace }}\dist\vc_redist.x64.exe" `
+            "/DOutputDir=${{ github.workspace }}\dist" installer\SharkStream.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup falló ($LASTEXITCODE)" }
+
+      - name: Subir el instalador
+        uses: actions/upload-artifact@v4
+        with:
+          name: SharkStream-instalador
+          path: dist/SharkStream-*-Setup.exe
+          if-no-files-found: error
+
+  # Al publicar una versión: su instalador y la carpeta de la aplicación, comprimida,
+  # se adjuntan a ella.
   adjuntar:
     name: Adjuntar a la versión
     if: github.event_name == 'release'
@@ -151,6 +188,12 @@ jobs:
           name: SharkStream-windows-x64
           path: SharkStream
 
+      - name: Bajar el instalador
+        uses: actions/download-artifact@v4
+        with:
+          name: SharkStream-instalador
+          path: instalador
+
       - name: Comprimir y adjuntar
         env:
           GH_TOKEN: ${{ github.token }}
@@ -159,4 +202,4 @@ jobs:
           version="${ETIQUETA#v}"
           archivo="SharkStream-${version}-windows-x64.zip"
           zip -qr "$archivo" SharkStream
-          gh release upload "$ETIQUETA" "$archivo" --clobber --repo "$GITHUB_REPOSITORY"
+          gh release upload "$ETIQUETA" "$archivo" instalador/SharkStream-*-Setup.exe --clobber --repo "$GITHUB_REPOSITORY"

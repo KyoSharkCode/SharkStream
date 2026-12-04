@@ -131,7 +131,8 @@ El plan por etapas y su estado están en `README.md`.
   queda escrito o si el registro tiene algún error; lo ejecuta el
   flujo de GitHub (allí no hay GPU: graba con x264). Aquí (Linux) solo se puede comprobar
   con `cargo test` y `cargo check --target x86_64-pc-windows-gnu`.
-- Pendiente para el instalador: el motor necesita el Visual C++ Redistributable.
+- El motor necesita el Visual C++ Redistributable: el instalador lo lleva dentro y lo
+  instala si falta.
 - La ventana está en `src/app/`: `mod.rs` (la distribución, las vistas previas, la
   grabación y las barras), `live.rs` (directo y cuenta), `mixer.rs` (mezclador),
   `scenes_panel.rs` (escenas y fuentes a la izquierda, la fuente elegida a la derecha) y
@@ -162,9 +163,10 @@ El plan por etapas y su estado están en `README.md`.
 
 - 0.1.0: la primera versión que se publica, «lo mínimo» que pidió Kyo: grabar y
   transmitir en Twitch con la cuenta conectada, la ventana definitiva, escenas con los
-  lienzos horizontal y vertical, mover y transformar con el ratón, y Spout2. Se distribuye
-  como carpeta comprimida (todavía sin instalador). Mientras se trabaja en la siguiente,
-  la versión pasa a ser `0.2.0-dev`.
+  lienzos horizontal y vertical, mover y transformar con el ratón, y Spout2. Solo como
+  carpeta comprimida.
+- 0.1.1: lo mismo, con instalador. Mientras se trabaja en la siguiente, la versión pasa a
+  ser `0.2.0-dev`.
 
 ## Publicar
 
@@ -172,9 +174,17 @@ El plan por etapas y su estado están en `README.md`.
   busca la última versión en GitHub Releases y ofrece su instalador o, mientras no haya,
   su `.zip`). La publica en GitHub Pages el flujo `pages.yml` al cambiar `web/` en `main`
   (Pages tiene que estar activado con la fuente «GitHub Actions»).
-- Al publicar una versión en GitHub Releases (etiqueta `vX.Y.Z`), el flujo «Compilación»
-  compila esa versión y le adjunta `SharkStream-X.Y.Z-windows-x64.zip` (trabajo
-  «Adjuntar a la versión»). El instalador llegará en la etapa 6.
+- Instalador: `installer/SharkStream.iss` (Inno Setup 6, como el de SharkTools; el archivo
+  va en UTF-8 con BOM, o Inno Setup lee mal las tildes). Se instala para el usuario, sin
+  permisos de administrador, en `{autopf}\SharkStream`, con accesos directos a
+  `bin\64bit\SharkStream.exe`. Lleva dentro el Visual C++ Redistributable (lo baja la
+  compilación) y lo instala, pidiendo permiso, solo si falta. Su `AppId` es fijo:
+  `{6C724651-FB0A-4785-8A0A-A80AEDA8DAEF}` (el `id_instalador` del catálogo de SharkTools).
+- Cada compilación de Windows hace el instalador (descarga `SharkStream-instalador`). Al
+  publicar una versión en GitHub Releases (etiqueta `vX.Y.Z`, que debe coincidir con la
+  versión de `Cargo.toml`), el flujo «Compilación» compila esa versión y le adjunta
+  `SharkStream-X.Y.Z-Setup.exe` y `SharkStream-X.Y.Z-windows-x64.zip` (trabajo «Adjuntar a
+  la versión»).
 
 ## Convenciones (las de SharkTools)
 

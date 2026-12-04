@@ -164,6 +164,7 @@
       </a>
     </div>
     <div class="secundario" id="secundario">
+      <span id="portable">¿Prefieres sin instalar? <a id="zip" href="https://github.com/KyoSharkCode/SharkStream/releases/latest">Versión portable (.zip)</a> · </span>
       <a href="https://github.com/KyoSharkCode/SharkStream/releases">Todas las versiones</a>
     </div>
     <div class="novedades" id="novedades"></div>
@@ -214,8 +215,9 @@
   <h2>Cómo empezar 🚀</h2>
   <div class="nota">
     <ol class="pasos">
-      <li>Descarga el <b>.zip</b> y descomprímelo donde quieras (por ejemplo, en Documentos).</li>
-      <li>Abre <b>bin\64bit\SharkStream.exe</b>. Si quieres, crea un acceso directo en el escritorio.</li>
+      <li>Descarga el instalador y ábrelo. No pide permiso de administrador, salvo si tu PC necesita el
+        <b>Visual C++ Redistributable</b> de Microsoft: entonces lo instala también.</li>
+      <li>Abre <b>SharkStream</b> desde el menú Inicio (o desde el escritorio, si creaste el acceso directo).</li>
       <li>En <b>Ajustes</b> (la ruedita de abajo a la izquierda) elige tus dispositivos de sonido y conecta tu cuenta de Twitch.</li>
       <li>Añade tus fuentes con el <b>+</b> y colócalas en cada lienzo arrastrándolas.</li>
     </ol>
@@ -226,7 +228,8 @@
     <ul class="requisitos">
       <li><b>Windows 10 u 11</b> de 64 bits.</li>
       <li>Una tarjeta gráfica compatible con <b>Direct3D 11</b>. Con NVIDIA, AMD o Intel recientes se graba y transmite con la gráfica.</li>
-      <li>El <b>Visual C++ Redistributable</b> de Microsoft (x64): casi todos los PC ya lo tienen. Si SharkStream no abre, <a href="https://aka.ms/vs/17/release/vc_redist.x64.exe">descárgalo aquí</a>.</li>
+      <li>El <b>Visual C++ Redistributable</b> de Microsoft (x64): el instalador lo pone si falta. Con la versión
+        portable, si SharkStream no abre, <a href="https://aka.ms/vs/17/release/vc_redist.x64.exe">descárgalo aquí</a>.</li>
     </ul>
   </div>
 
@@ -323,6 +326,9 @@
         $("boton").href = archivo.browser_download_url;
         if (!instalador) $("textoBoton").textContent = "Descargar (.zip)";
         $("detalle").textContent = "Windows 10 y 11 (64 bits) · " + megas(archivo.size) + " · " + fecha;
+        // La versión portable, aparte, solo cuando el botón ya es el instalador.
+        if (instalador && zip) $("zip").href = zip.browser_download_url;
+        else $("portable").style.display = "none";
       } else {
         // La versión acaba de salir y GitHub aún está preparando el archivo (unos minutos).
         $("textoBoton").textContent = "Preparando…";
