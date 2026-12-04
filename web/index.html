@@ -93,6 +93,27 @@
   .capturas img { width: 100%; border-radius: 18px;
     box-shadow: 0 0 0 4px #fff, 0 0 0 8px var(--abisal), 0 8px 0 8px var(--abisal); }
   .requisitos, .pasos { margin: 0; padding-left: 20px; }
+  /* La familia Shark */
+  .familia-enlace { display: flex; justify-content: center; margin: 18px 0 0; }
+  .familia-enlace a { display: inline-flex; align-items: center; gap: 10px; text-decoration: none;
+    font-family: "Fredoka", sans-serif; font-weight: 600; font-size: 15px; color: var(--perla);
+    background: rgba(43, 47, 122, .7); border: 2px solid var(--oro); border-radius: 999px; padding: 6px 16px 6px 8px; }
+  .familia-enlace a:hover { background: rgba(43, 47, 122, .95); }
+  .familia-enlace img { width: 28px; height: 28px; border-radius: 8px; }
+  .apps { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 26px; }
+  .app { display: block; text-decoration: none; background: var(--pegatina); border-radius: 22px; padding: 20px;
+    box-shadow: 0 0 0 4px #fff, 0 0 0 8px var(--abisal), 0 8px 0 8px var(--abisal);
+    transition: transform .2s cubic-bezier(.34, 1.56, .64, 1); }
+  a.app:hover { transform: translateY(-3px) rotate(-1deg); }
+  .app.principal { grid-column: 1 / -1; box-shadow: 0 0 0 4px var(--oro), 0 0 0 8px var(--abisal), 0 8px 0 8px var(--abisal); }
+  .app-cabecera { display: flex; align-items: center; gap: 14px; margin-bottom: 10px; }
+  .app-cabecera img { width: 56px; height: 56px; border-radius: 14px; flex: none; }
+  .app h3 { font-family: "Fredoka", sans-serif; font-weight: 700; margin: 0; font-size: 22px; color: var(--perla); }
+  .app .tipo { font-family: "Chakra Petch", sans-serif; font-weight: 700; font-size: 11px; letter-spacing: 1.5px;
+    text-transform: uppercase; color: var(--bioluz); }
+  .app.principal .tipo { color: var(--oro); }
+  .app p { margin: 0; font-size: 14px; line-height: 1.5; color: var(--espuma); }
+  .app .ir { display: inline-block; margin-top: 10px; font-size: 14px; color: var(--bioluz); }
   .apoyo { text-align: center; }
   .apoyo p { color: var(--espuma); font-size: 15px; margin: 0 0 22px; }
   .boton.oro { background: var(--oro); }
@@ -124,6 +145,9 @@
   <div class="marca">
     <img src="icono.png" alt="">
     <h1>SharkStream</h1>
+  </div>
+  <div class="familia-enlace">
+    <a href="https://kyosharkcode.github.io/SharkTools/"><img src="sharktools.png" alt="">Parte de SharkTools, la familia de apps Shark</a>
   </div>
   <p class="lema">Transmite y graba en horizontal y vertical a la vez, con tu avatar por Spout2 y Twitch integrado. Gratis para Windows 🦈</p>
 
@@ -163,6 +187,30 @@
     </div>
   </section>
 
+  <h2>La familia Shark 🦈</h2>
+  <div class="apps">
+    <a class="app principal" href="https://kyosharkcode.github.io/SharkTools/">
+      <div class="app-cabecera"><img src="sharktools.png" alt="">
+        <div><span class="tipo">Todas las apps Shark</span><h3>SharkTools</h3></div></div>
+      <p>SharkStream es parte de SharkTools, la familia de herramientas Shark para creadoras y creadores de contenido.
+        SharkTools reúne todas las apps en un solo sitio: las instala, las abre y las mantiene al día.
+        Pronto también podrás instalar SharkStream desde ahí.</p>
+      <span class="ir">Conocer SharkTools →</span>
+    </a>
+    <a class="app" href="https://kyosharkcode.github.io/SharkCut/">
+      <div class="app-cabecera"><img src="sharkcut.png" alt="">
+        <div><span class="tipo">Video</span><h3>SharkCut</h3></div></div>
+      <p>Edita VODs largos de stream y saca de ellos clips y shorts: subtítulos automáticos, transiciones con sonido, keyframes y exportación por la GPU.</p>
+      <span class="ir">Conocer SharkCut →</span>
+    </a>
+    <a class="app" href="https://kyosharkcode.github.io/SharkPaint/">
+      <div class="app-cabecera"><img src="sharkpaint.png" alt="">
+        <div><span class="tipo">Dibujo</span><h3>SharkPaint</h3></div></div>
+      <p>Pinta con pinceles sensibles a la presión, capas, máscaras y mezcla de color. Abre y exporta documentos .psd e importa pinceles .abr.</p>
+      <span class="ir">Conocer SharkPaint →</span>
+    </a>
+  </div>
+
   <h2>Cómo empezar 🚀</h2>
   <div class="nota">
     <ol class="pasos">
@@ -195,7 +243,9 @@
   <div class="nota">
     Soy <b>Kyo Sumi</b>, una tiburoncita VTuber 🦈 que hace directos en Twitch y Kick como <b>KyoSumiVT</b>, además de
     videos para YouTube y TikTok. SharkStream nació de lo que yo misma necesitaba para mis directos: transmitir en
-    horizontal y vertical a la vez sin duplicar escenas, y traer a mi avatar sin complicaciones.<br><br>
+    horizontal y vertical a la vez sin duplicar escenas, y traer a mi avatar sin complicaciones. Es una más de la
+    familia de herramientas Shark, junto a SharkCut y SharkPaint, todas reunidas en
+    <a href="https://kyosharkcode.github.io/SharkTools/">SharkTools</a>.<br><br>
     <b>No soy desarrolladora</b>: ideo, diseño y pruebo mis apps, y están hechas con inteligencia artificial, con la
     ayuda de Zoe (Claude, de Anthropic). El código es abierto: puedes revisarlo y, si algo falla, contármelo.
     ¡Bienvenid@ a la manada! 💙
