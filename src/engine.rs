@@ -402,7 +402,13 @@ unsafe extern "C" fn on_engine_log(
     }
     // SAFETY: the bridge passes a text ended in zero that lives during the call.
     let text = unsafe { std::ffi::CStr::from_ptr(text) }.to_string_lossy();
-    log::write(log::Level::from_engine(level), &text);
+    let mut level = log::Level::from_engine(level);
+    // The browser source calls the interface of OBS, which SharkStream does not
+    // have: those calls do nothing, but the library logs them as errors.
+    if text.starts_with("Tried to call obs_frontend_") && level == log::Level::Error {
+        level = log::Level::Warning;
+    }
+    log::write(level, &text);
 }
 
 #[cfg(windows)]
