@@ -126,7 +126,7 @@ El plan por etapas y su estado están en `README.md`.
   antes de girar.
 - Transiciones (Ajustes): corte, desvanecido (con su duración) o stinger (un vídeo
   `.webm`/`.mov` con transparencia por encima; la escena cambia en el «punto de
-  transición», en ms). Una transición del motor por lienzo (`cut_transition`,
+  transición», en ms o en fotogramas del vídeo, `tp_type`). Una transición del motor por lienzo (`cut_transition`,
   `fade_transition`, `obs_stinger_transition`, en el canal 0 de cada lienzo); el stinger
   vertical puede tener su propio vídeo o usar el horizontal, y sin vídeo es un corte.
   `ss_transition_configure` crea las nuevas y les pasa la escena que se ve;
@@ -144,6 +144,11 @@ El plan por etapas y su estado están en `README.md`.
   250 ms y reabre la textura si cambia. Todo ocurre en el hilo gráfico del motor (los
   cambios de ajustes de las fuentes de vídeo también), así que no lleva candados.
   Pendiente de probar con VSeeFace, Warudo y VNyan.
+- Iconos de la ventana (`src/icons.rs`): se dibujan con líneas y formas, no con
+  caracteres de la fuente (salían a distintas alturas y alguno no existía en ella).
+- Cada cambio de escena deja en el registro cuántos fotogramas se retrasaron en los 4 s
+  siguientes (`watch_scene_change` en `src/app/mod.rs`), para ver si una transición
+  atasca el motor o solo la vista previa.
 - Icono: `assets/icons/sharkstream.*`, generado con `tools/icono/generar_icono.py` (el
   sistema de iconos de la familia, con borde coral y ondas de emisión). Va en el `.exe`
   (`winresource`, en `build.rs`) y en la ventana.
