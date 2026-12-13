@@ -341,7 +341,7 @@ static void put_on_canvas(int canvas, obs_source_t *source)
 }
 
 /* A transition of `kind` for the canvas, the size of the canvas. */
-static obs_source_t *make_transition(int canvas, int kind, const char *stinger, uint32_t point_ms)
+static obs_source_t *make_transition(int canvas, int kind, const char *stinger, uint32_t point, bool in_frames)
 {
 	const char *type = kind == SS_TRANSITION_STINGER ? "obs_stinger_transition"
 			   : kind == SS_TRANSITION_FADE  ? "fade_transition"
@@ -349,9 +349,10 @@ static obs_source_t *make_transition(int canvas, int kind, const char *stinger, 
 	obs_data_t *settings = obs_data_create();
 	if (kind == SS_TRANSITION_STINGER) {
 		obs_data_set_string(settings, "path", stinger ? stinger : "");
-		/* The moment the scene changes under the video, in milliseconds. */
-		obs_data_set_int(settings, "tp_type", 0);
-		obs_data_set_int(settings, "transition_point", point_ms);
+		/* The moment the scene changes under the video, in milliseconds
+		 * (tp_type 0) or in frames of the video (1). */
+		obs_data_set_int(settings, "tp_type", in_frames ? 1 : 0);
+		obs_data_set_int(settings, "transition_point", point);
 		obs_data_set_bool(settings, "hw_decode", true);
 		obs_data_set_bool(settings, "preload", true);
 	}
@@ -372,7 +373,7 @@ static obs_source_t *make_transition(int canvas, int kind, const char *stinger, 
 static void make_transitions(void)
 {
 	for (int canvas = 0; canvas < 2; canvas++) {
-		transitions[canvas] = make_transition(canvas, SS_TRANSITION_CUT, NULL, 0);
+		transitions[canvas] = make_transition(canvas, SS_TRANSITION_CUT, NULL, 0, false);
 		put_on_canvas(canvas, transitions[canvas]);
 	}
 }
@@ -391,16 +392,16 @@ static void release_transitions(void)
 
 /* Changes the transition of both canvases: a cut, a fade of `duration_ms`, or
  * the stinger videos (`stinger_v` empty: the vertical canvas uses `stinger_h`
- * too) changing the scene at `point_ms`. Returns false if one could not be
- * made (the old one stays). */
+ * too) changing the scene at `point` (milliseconds, or frames if `in_frames`).
+ * Returns false if one could not be made (the old one stays). */
 bool ss_transition_configure(int kind, uint32_t duration_ms, const char *stinger_h, const char *stinger_v,
-			     uint32_t point_ms)
+			     uint32_t point, bool in_frames)
 {
 	bool done = true;
 	transition_duration = duration_ms ? duration_ms : 300;
 	for (int canvas = 0; canvas < 2; canvas++) {
 		const char *stinger = canvas == SS_CANVAS_VERTICAL && stinger_v && stinger_v[0] ? stinger_v : stinger_h;
-		obs_source_t *transition = make_transition(canvas, kind, stinger, point_ms);
+		obs_source_t *transition = make_transition(canvas, kind, stinger, point, in_frames);
 		if (!transition) {
 			done = false;
 			continue;

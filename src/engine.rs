@@ -329,7 +329,8 @@ mod bridge {
             duration_ms: u32,
             stinger_h: *const c_char,
             stinger_v: *const c_char,
-            point_ms: u32,
+            point: u32,
+            in_frames: bool,
         ) -> bool;
         pub fn ss_scene_destroy(canvas: c_int, scene: *mut c_void);
         pub fn ss_source_create(kind: *const c_char, name: *const c_char, settings_json: *const c_char) -> *mut c_void;
@@ -517,7 +518,8 @@ impl Engine {
                 transition.duration_ms,
                 horizontal.as_ptr(),
                 vertical.as_ptr(),
-                transition.point_ms,
+                if transition.point_in_frames { transition.point_frames } else { transition.point_ms },
+                transition.point_in_frames,
             )
         };
         log::info(&format!("Transición: {:?}", transition.kind));

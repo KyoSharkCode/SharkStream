@@ -3,6 +3,7 @@
 
 mod app;
 mod engine;
+mod icons;
 mod stage;
 mod theme;
 mod widgets;

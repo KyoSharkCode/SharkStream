@@ -14,6 +14,7 @@ use sharkstream::scenes::{Canvas, Kind, Layer, Placement, BROWSER_HEIGHT, BROWSE
 
 use super::{panel_frame, small, Notice, SharkStreamApp};
 use crate::engine::{Choice, Engine, HEIGHT, WIDTH};
+use crate::icons::{self, Icon};
 use crate::stage::Stage;
 use crate::theme;
 use crate::widgets;
@@ -192,7 +193,7 @@ fn scenes_list(ui: &mut Ui, stage: &Stage, state: &mut PanelState, actions: &mut
     panel_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
         heading(ui, tr("Escenas", "Scenes"), |ui| {
-            if widgets::icon_button(ui, "+", tr("Añadir una escena", "Add a scene"), true).clicked() {
+            if widgets::icon_button(ui, Icon::Plus, tr("Añadir una escena", "Add a scene"), true).clicked() {
                 actions.push(Action::AddScene);
             }
         });
@@ -209,7 +210,7 @@ fn scenes_list(ui: &mut Ui, stage: &Stage, state: &mut PanelState, actions: &mut
                     continue;
                 }
             }
-            let response = row_button(ui, current, &scene.name, theme::TEXTO);
+            let response = row_button(ui, current, None, &scene.name, theme::TEXTO);
             if response.clicked() {
                 actions.push(Action::SelectScene(index));
             }
@@ -234,7 +235,7 @@ fn scenes_list(ui: &mut Ui, stage: &Stage, state: &mut PanelState, actions: &mut
 }
 
 /// A row of a list: the whole width, highlighted when chosen.
-fn row_button(ui: &mut Ui, chosen: bool, text: &str, color: egui::Color32) -> egui::Response {
+fn row_button(ui: &mut Ui, chosen: bool, icon: Option<Icon>, text: &str, color: egui::Color32) -> egui::Response {
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 30.0), egui::Sense::click());
     if ui.is_rect_visible(rect) {
@@ -250,7 +251,20 @@ fn row_button(ui: &mut Ui, chosen: bool, text: &str, color: egui::Color32) -> eg
             ui.painter().rect_filled(rect, theme::RADIO, theme::PANEL_ELEVADO);
         }
         let font = if chosen { theme::bold(theme::TAM_TEXTO) } else { theme::body(theme::TAM_TEXTO) };
-        ui.painter().text(rect.left_center() + egui::vec2(10.0, 0.0), egui::Align2::LEFT_CENTER, text, font, color);
+        let mut text_left = 10.0;
+        if let Some(icon) = icon {
+            icons::paint(ui.painter(), rect.left_center() + egui::vec2(18.0, 0.0), 14.0, icon, color);
+            text_left = 32.0;
+        }
+        let text_rect =
+            egui::Rect::from_min_max(rect.min + egui::vec2(text_left, 0.0), rect.max - egui::vec2(6.0, 0.0));
+        ui.painter().with_clip_rect(text_rect).text(
+            text_rect.left_center(),
+            egui::Align2::LEFT_CENTER,
+            text,
+            font,
+            color,
+        );
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -263,20 +277,22 @@ fn sources_list(ui: &mut Ui, stage: &Stage, state: &mut PanelState, actions: &mu
         let selected = state.selected.filter(|&index| index < count);
         heading(ui, tr("Fuentes", "Sources"), |ui| {
             // Right to left: add, then the tools for the chosen source.
-            let add = widgets::icon_button(ui, "+", tr("Añadir una fuente", "Add a source"), true);
+            let add = widgets::icon_button(ui, Icon::Plus, tr("Añadir una fuente", "Add a source"), true);
             if add.clicked() {
                 state.menu_request = Some((None, add.rect.left_bottom()));
             }
             let index = selected.unwrap_or(0);
             let has = selected.is_some();
-            if widgets::icon_button(ui, "✕", tr("Quitar la fuente elegida", "Remove the chosen source"), has).clicked()
+            if widgets::icon_button(ui, Icon::Close, tr("Quitar la fuente elegida", "Remove the chosen source"), has)
+                .clicked()
             {
                 actions.push(Action::RemoveLayer(index));
             }
-            if widgets::icon_button(ui, "▼", tr("Más atrás", "Further back"), has && index + 1 < count).clicked() {
+            if widgets::icon_button(ui, Icon::Down, tr("Más atrás", "Further back"), has && index + 1 < count).clicked()
+            {
                 actions.push(Action::MoveLayer(index, false));
             }
-            if widgets::icon_button(ui, "▲", tr("Más adelante", "Further front"), has && index > 0).clicked() {
+            if widgets::icon_button(ui, Icon::Up, tr("Más adelante", "Further front"), has && index > 0).clicked() {
                 actions.push(Action::MoveLayer(index, true));
             }
         });
@@ -332,9 +348,8 @@ fn source_row(
     } else {
         theme::TEXTO
     };
-    let label = format!("{}  {}", kind_symbol(layer.kind), layer.name);
     let mut name_ui = ui.new_child(egui::UiBuilder::new().max_rect(name_rect));
-    let response = row_button(&mut name_ui, selected, &label, text_color)
+    let response = row_button(&mut name_ui, selected, Some(Icon::Source(layer.kind)), &layer.name, text_color)
         .on_hover_text(tr("Clic derecho: transformaciones rápidas", "Right click: quick transformations"));
     if response.clicked() {
         state.select(if selected { None } else { Some(index) });
@@ -346,14 +361,15 @@ fn source_row(
         }
     }
 
-    let lock = if layer.locked { "🔒" } else { "🔓" };
+    let (lock, lock_color) =
+        if layer.locked { (Icon::Locked, theme::ACENTO) } else { (Icon::Unlocked, theme::TEXTO_SECUNDARIO) };
     let lock_hint = if layer.locked {
         tr("Bloqueada: pulsa para soltarla", "Locked: click to unlock")
     } else {
         tr("Bloquear para no moverla sin querer", "Lock so it is not moved by mistake")
     };
     let mut lock_ui = ui.new_child(egui::UiBuilder::new().max_rect(lock_rect));
-    if widgets::icon_button(&mut lock_ui, lock, lock_hint, true).clicked() {
+    if widgets::icon_button_colored(&mut lock_ui, lock, lock_hint, true, Some(lock_color)).clicked() {
         actions.push(Action::Lock(index, !layer.locked));
     }
     for (canvas, rect) in [(Canvas::Horizontal, h_rect), (Canvas::Vertical, v_rect)] {
@@ -375,19 +391,6 @@ fn source_row(
         if widgets::chip(&mut chip_ui, canvas.letter(), on, &hint).clicked() {
             actions.push(Action::Visible(index, canvas, !on));
         }
-    }
-}
-
-/// A symbol for each kind of source, before its name.
-fn kind_symbol(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Screen => "▭",
-        Kind::Window => "◻",
-        Kind::Game => "◆",
-        Kind::Camera => "◉",
-        Kind::Image => "▣",
-        Kind::Spout => "✦",
-        Kind::Browser => "◍",
     }
 }
 
