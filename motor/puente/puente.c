@@ -341,7 +341,7 @@ static void put_on_canvas(int canvas, obs_source_t *source)
 }
 
 /* A transition of `kind` for the canvas, the size of the canvas. */
-static obs_source_t *make_transition(int canvas, int kind, const char *stinger, uint32_t point_ms)
+static obs_source_t *make_transition(int canvas, int kind, const char *stinger, uint32_t point, bool in_frames)
 {
 	const char *type = kind == SS_TRANSITION_STINGER ? "obs_stinger_transition"
 			   : kind == SS_TRANSITION_FADE  ? "fade_transition"
@@ -349,9 +349,10 @@ static obs_source_t *make_transition(int canvas, int kind, const char *stinger, 
 	obs_data_t *settings = obs_data_create();
 	if (kind == SS_TRANSITION_STINGER) {
 		obs_data_set_string(settings, "path", stinger ? stinger : "");
-		/* The moment the scene changes under the video, in milliseconds. */
-		obs_data_set_int(settings, "tp_type", 0);
-		obs_data_set_int(settings, "transition_point", point_ms);
+		/* The moment the scene changes under the video, in milliseconds
+		 * (tp_type 0) or in frames of the video (1). */
+		obs_data_set_int(settings, "tp_type", in_frames ? 1 : 0);
+		obs_data_set_int(settings, "transition_point", point);
 		obs_data_set_bool(settings, "hw_decode", true);
 		obs_data_set_bool(settings, "preload", true);
 	}
@@ -372,7 +373,7 @@ static obs_source_t *make_transition(int canvas, int kind, const char *stinger, 
 static void make_transitions(void)
 {
 	for (int canvas = 0; canvas < 2; canvas++) {
-		transitions[canvas] = make_transition(canvas, SS_TRANSITION_CUT, NULL, 0);
+		transitions[canvas] = make_transition(canvas, SS_TRANSITION_CUT, NULL, 0, false);
 		put_on_canvas(canvas, transitions[canvas]);
 	}
 }
@@ -391,16 +392,16 @@ static void release_transitions(void)
 
 /* Changes the transition of both canvases: a cut, a fade of `duration_ms`, or
  * the stinger videos (`stinger_v` empty: the vertical canvas uses `stinger_h`
- * too) changing the scene at `point_ms`. Returns false if one could not be
- * made (the old one stays). */
+ * too) changing the scene at `point` (milliseconds, or frames if `in_frames`).
+ * Returns false if one could not be made (the old one stays). */
 bool ss_transition_configure(int kind, uint32_t duration_ms, const char *stinger_h, const char *stinger_v,
-			     uint32_t point_ms)
+			     uint32_t point, bool in_frames)
 {
 	bool done = true;
 	transition_duration = duration_ms ? duration_ms : 300;
 	for (int canvas = 0; canvas < 2; canvas++) {
 		const char *stinger = canvas == SS_CANVAS_VERTICAL && stinger_v && stinger_v[0] ? stinger_v : stinger_h;
-		obs_source_t *transition = make_transition(canvas, kind, stinger, point_ms);
+		obs_source_t *transition = make_transition(canvas, kind, stinger, point, in_frames);
 		if (!transition) {
 			done = false;
 			continue;
@@ -498,7 +499,7 @@ void ss_layer_set_order(void *item, int position)
  * (fractions of the canvas), keeping its shape or, with `stretch`, filling it;
  * turned `rotation` degrees clockwise and mirrored as asked. */
 void ss_layer_place(void *item, int canvas, float x, float y, float width, float height, float rotation, bool flip_h,
-		    bool flip_v, bool stretch)
+		    bool flip_v, bool stretch, int crop_left, int crop_top, int crop_right, int crop_bottom)
 {
 	struct obs_video_info video;
 	if (!canvas_video_info(canvas, &video))
@@ -514,8 +515,11 @@ void ss_layer_place(void *item, int canvas, float x, float y, float width, float
 	vec2_set(&position, (float)video.base_width * x, (float)video.base_height * y);
 	/* With a box, only the sign of the scale counts: it mirrors. */
 	vec2_set(&scale, flip_h ? -1.0f : 1.0f, flip_v ? -1.0f : 1.0f);
+	/* In pixels of the picture of the source, before it is turned. */
+	struct obs_sceneitem_crop crop = {crop_left, crop_top, crop_right, crop_bottom};
 
 	obs_sceneitem_defer_update_begin(item);
+	obs_sceneitem_set_crop(item, &crop);
 	obs_sceneitem_set_alignment(item, OBS_ALIGN_CENTER);
 	obs_sceneitem_set_bounds_type(item, stretch ? OBS_BOUNDS_STRETCH : OBS_BOUNDS_SCALE_INNER);
 	obs_sceneitem_set_bounds_alignment(item, OBS_ALIGN_CENTER);

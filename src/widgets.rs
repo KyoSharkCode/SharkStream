@@ -3,6 +3,7 @@
 
 use eframe::egui::{pos2, vec2, Color32, CursorIcon, Response, Sense, Stroke, StrokeKind, Ui};
 
+use crate::icons::{self, Icon};
 use crate::theme;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -71,7 +72,12 @@ const METER_RED: f32 = 51.0 / 60.0; // -9 dB
 
 /// A small square button with a symbol (+, ▲, ▼…) and what it does under the
 /// pointer.
-pub fn icon_button(ui: &mut Ui, symbol: &str, hint: &str, enabled: bool) -> Response {
+pub fn icon_button(ui: &mut Ui, icon: Icon, hint: &str, enabled: bool) -> Response {
+    icon_button_colored(ui, icon, hint, enabled, None)
+}
+
+/// An icon button whose icon has its own colour while not hovered.
+pub fn icon_button_colored(ui: &mut Ui, icon: Icon, hint: &str, enabled: bool, own: Option<Color32>) -> Response {
     let size = vec2(28.0, 28.0);
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, response) = ui.allocate_exact_size(size, sense);
@@ -85,15 +91,9 @@ pub fn icon_button(ui: &mut Ui, symbol: &str, hint: &str, enabled: bool) -> Resp
         } else if hovered {
             theme::TEXTO
         } else {
-            theme::TEXTO_SECUNDARIO
+            own.unwrap_or(theme::TEXTO_SECUNDARIO)
         };
-        ui.painter().text(
-            rect.center(),
-            eframe::egui::Align2::CENTER_CENTER,
-            symbol,
-            theme::body(theme::TAM_TEXTO + 1.0),
-            color,
-        );
+        icons::paint(ui.painter(), rect.center(), 14.0, icon, color);
     }
     let response = response.on_hover_text(hint);
     if enabled {

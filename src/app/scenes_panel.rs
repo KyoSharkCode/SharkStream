@@ -10,10 +10,11 @@ use eframe::egui::{self, Align, Layout, RichText, Ui};
 use serde_json::Value;
 
 use sharkstream::i18n::{tr, trf};
-use sharkstream::scenes::{Canvas, Kind, Layer, Placement, BROWSER_HEIGHT, BROWSER_WIDTH};
+use sharkstream::scenes::{Canvas, Crop, Kind, Layer, Placement, Transform, BROWSER_HEIGHT, BROWSER_WIDTH};
 
-use super::{panel_frame, small, Notice, SharkStreamApp};
+use super::{canvas_edit, panel_frame, small, Notice, SharkStreamApp};
 use crate::engine::{Choice, Engine, HEIGHT, WIDTH};
+use crate::icons::{self, Icon};
 use crate::stage::Stage;
 use crate::theme;
 use crate::widgets;
@@ -80,6 +81,7 @@ enum Action {
     Lock(usize, bool),
     RenameLayer(usize, String),
     Place(usize, Canvas, Placement),
+    Crop(usize, Canvas, Crop),
     Text(usize, &'static str, String),
     Flag(usize, &'static str, bool),
     Number(usize, &'static str, i64),
@@ -192,7 +194,7 @@ fn scenes_list(ui: &mut Ui, stage: &Stage, state: &mut PanelState, actions: &mut
     panel_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
         heading(ui, tr("Escenas", "Scenes"), |ui| {
-            if widgets::icon_button(ui, "+", tr("Añadir una escena", "Add a scene"), true).clicked() {
+            if widgets::icon_button(ui, Icon::Plus, tr("Añadir una escena", "Add a scene"), true).clicked() {
                 actions.push(Action::AddScene);
             }
         });
@@ -209,7 +211,7 @@ fn scenes_list(ui: &mut Ui, stage: &Stage, state: &mut PanelState, actions: &mut
                     continue;
                 }
             }
-            let response = row_button(ui, current, &scene.name, theme::TEXTO);
+            let response = row_button(ui, current, None, &scene.name, theme::TEXTO);
             if response.clicked() {
                 actions.push(Action::SelectScene(index));
             }
@@ -234,7 +236,7 @@ fn scenes_list(ui: &mut Ui, stage: &Stage, state: &mut PanelState, actions: &mut
 }
 
 /// A row of a list: the whole width, highlighted when chosen.
-fn row_button(ui: &mut Ui, chosen: bool, text: &str, color: egui::Color32) -> egui::Response {
+fn row_button(ui: &mut Ui, chosen: bool, icon: Option<Icon>, text: &str, color: egui::Color32) -> egui::Response {
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 30.0), egui::Sense::click());
     if ui.is_rect_visible(rect) {
@@ -250,7 +252,20 @@ fn row_button(ui: &mut Ui, chosen: bool, text: &str, color: egui::Color32) -> eg
             ui.painter().rect_filled(rect, theme::RADIO, theme::PANEL_ELEVADO);
         }
         let font = if chosen { theme::bold(theme::TAM_TEXTO) } else { theme::body(theme::TAM_TEXTO) };
-        ui.painter().text(rect.left_center() + egui::vec2(10.0, 0.0), egui::Align2::LEFT_CENTER, text, font, color);
+        let mut text_left = 10.0;
+        if let Some(icon) = icon {
+            icons::paint(ui.painter(), rect.left_center() + egui::vec2(18.0, 0.0), 14.0, icon, color);
+            text_left = 32.0;
+        }
+        let text_rect =
+            egui::Rect::from_min_max(rect.min + egui::vec2(text_left, 0.0), rect.max - egui::vec2(6.0, 0.0));
+        ui.painter().with_clip_rect(text_rect).text(
+            text_rect.left_center(),
+            egui::Align2::LEFT_CENTER,
+            text,
+            font,
+            color,
+        );
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -263,20 +278,22 @@ fn sources_list(ui: &mut Ui, stage: &Stage, state: &mut PanelState, actions: &mu
         let selected = state.selected.filter(|&index| index < count);
         heading(ui, tr("Fuentes", "Sources"), |ui| {
             // Right to left: add, then the tools for the chosen source.
-            let add = widgets::icon_button(ui, "+", tr("Añadir una fuente", "Add a source"), true);
+            let add = widgets::icon_button(ui, Icon::Plus, tr("Añadir una fuente", "Add a source"), true);
             if add.clicked() {
                 state.menu_request = Some((None, add.rect.left_bottom()));
             }
             let index = selected.unwrap_or(0);
             let has = selected.is_some();
-            if widgets::icon_button(ui, "✕", tr("Quitar la fuente elegida", "Remove the chosen source"), has).clicked()
+            if widgets::icon_button(ui, Icon::Close, tr("Quitar la fuente elegida", "Remove the chosen source"), has)
+                .clicked()
             {
                 actions.push(Action::RemoveLayer(index));
             }
-            if widgets::icon_button(ui, "▼", tr("Más atrás", "Further back"), has && index + 1 < count).clicked() {
+            if widgets::icon_button(ui, Icon::Down, tr("Más atrás", "Further back"), has && index + 1 < count).clicked()
+            {
                 actions.push(Action::MoveLayer(index, false));
             }
-            if widgets::icon_button(ui, "▲", tr("Más adelante", "Further front"), has && index > 0).clicked() {
+            if widgets::icon_button(ui, Icon::Up, tr("Más adelante", "Further front"), has && index > 0).clicked() {
                 actions.push(Action::MoveLayer(index, true));
             }
         });
@@ -332,9 +349,8 @@ fn source_row(
     } else {
         theme::TEXTO
     };
-    let label = format!("{}  {}", kind_symbol(layer.kind), layer.name);
     let mut name_ui = ui.new_child(egui::UiBuilder::new().max_rect(name_rect));
-    let response = row_button(&mut name_ui, selected, &label, text_color)
+    let response = row_button(&mut name_ui, selected, Some(Icon::Source(layer.kind)), &layer.name, text_color)
         .on_hover_text(tr("Clic derecho: transformaciones rápidas", "Right click: quick transformations"));
     if response.clicked() {
         state.select(if selected { None } else { Some(index) });
@@ -346,14 +362,15 @@ fn source_row(
         }
     }
 
-    let lock = if layer.locked { "🔒" } else { "🔓" };
+    let (lock, lock_color) =
+        if layer.locked { (Icon::Locked, theme::ACENTO) } else { (Icon::Unlocked, theme::TEXTO_SECUNDARIO) };
     let lock_hint = if layer.locked {
         tr("Bloqueada: pulsa para soltarla", "Locked: click to unlock")
     } else {
         tr("Bloquear para no moverla sin querer", "Lock so it is not moved by mistake")
     };
     let mut lock_ui = ui.new_child(egui::UiBuilder::new().max_rect(lock_rect));
-    if widgets::icon_button(&mut lock_ui, lock, lock_hint, true).clicked() {
+    if widgets::icon_button_colored(&mut lock_ui, lock, lock_hint, true, Some(lock_color)).clicked() {
         actions.push(Action::Lock(index, !layer.locked));
     }
     for (canvas, rect) in [(Canvas::Horizontal, h_rect), (Canvas::Vertical, v_rect)] {
@@ -375,19 +392,6 @@ fn source_row(
         if widgets::chip(&mut chip_ui, canvas.letter(), on, &hint).clicked() {
             actions.push(Action::Visible(index, canvas, !on));
         }
-    }
-}
-
-/// A symbol for each kind of source, before its name.
-fn kind_symbol(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Screen => "▭",
-        Kind::Window => "◻",
-        Kind::Game => "◆",
-        Kind::Camera => "◉",
-        Kind::Image => "▣",
-        Kind::Spout => "✦",
-        Kind::Browser => "◍",
     }
 }
 
@@ -710,12 +714,67 @@ fn placement(ui: &mut Ui, layer: &Layer, index: usize, state: &mut PanelState, a
         if widgets::text_button(ui, &copy, theme::TEXTO_SECUNDARIO).clicked() {
             actions.push(Action::Place(index, other, current));
         }
+        crop(ui, layer, index, canvas, actions);
     });
     if layer.locked {
         ui.label(small(
             tr("Bloqueada: suéltala con el candado para moverla.", "Locked: unlock it with the padlock to move it."),
             theme::TEXTO_SECUNDARIO,
         ));
+    }
+}
+
+/// What is cut off each side of the picture on one canvas, in pixels of the
+/// source.
+fn crop(ui: &mut Ui, layer: &Layer, index: usize, canvas: Canvas, actions: &mut Vec<Action>) {
+    ui.add_space(6.0);
+    ui.label(small(tr("Recorte", "Crop"), theme::TEXTO_SECUNDARIO));
+    let current = layer.transform(canvas).crop;
+    let mut sides = [current.left, current.top, current.right, current.bottom];
+    let labels = [tr("Izquierda", "Left"), tr("Arriba", "Top"), tr("Derecha", "Right"), tr("Abajo", "Bottom")];
+    let mut changed = false;
+    egui::Grid::new(("recorte", index, canvas.index())).num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+        for (value, label) in sides.iter_mut().zip(labels) {
+            ui.label(small(label, theme::TEXTO_SECUNDARIO));
+            if ui.add(egui::DragValue::new(value).speed(2.0).range(0..=16384).suffix(" px")).changed() {
+                changed = true;
+            }
+            ui.end_row();
+        }
+    });
+    if changed {
+        let [left, top, right, bottom] = sides;
+        actions.push(Action::Crop(index, canvas, Crop { left, top, right, bottom }));
+    }
+    if !current.is_empty()
+        && widgets::text_button(ui, tr("Quitar recorte", "Remove crop"), theme::TEXTO_SECUNDARIO).clicked()
+    {
+        actions.push(Action::Crop(index, canvas, Crop::default()));
+    }
+    ui.label(small(
+        tr(
+            "Alt + arrastrar una esquina en la vista previa también recorta.",
+            "Alt + dragging a corner on the preview crops too.",
+        ),
+        theme::TEXTO_SECUNDARIO,
+    ));
+}
+
+/// Crops a source on one canvas keeping the size of its picture on it: what is
+/// left stays where it was and the box follows.
+fn set_crop(engine: &Engine, stage: &mut Stage, index: usize, canvas: Canvas, crop: Crop) {
+    let Some(layer) = stage.layers().get(index) else { return };
+    let (placement, transform) = (layer.placement(canvas), layer.transform(canvas));
+    match stage.source_size(engine, index) {
+        Some(size) => {
+            let crop = crop.limited(size.0, size.1);
+            let start = canvas_edit::picture(placement, transform, canvas, Some(size));
+            let picture = canvas_edit::recropped(start, transform, size, crop);
+            let placement = canvas_edit::placement_of(picture, canvas);
+            stage.arrange(engine, index, canvas, placement, Transform { crop, ..transform });
+        }
+        // Nothing to show yet: the crop waits in the description.
+        None => stage.set_transform(engine, index, canvas, Transform { crop, ..transform }),
     }
 }
 
@@ -752,6 +811,7 @@ fn apply(engine: &Engine, stage: &mut Stage, state: &mut PanelState, action: Act
         Action::Lock(index, locked) => stage.set_locked(index, locked),
         Action::RenameLayer(index, name) => stage.rename_layer(index, &name),
         Action::Place(index, canvas, placement) => stage.place(engine, index, canvas, placement),
+        Action::Crop(index, canvas, crop) => set_crop(engine, stage, index, canvas, crop),
         Action::Text(index, key, value) => stage.set_text(engine, index, key, &value),
         Action::Flag(index, key, value) => stage.set_flag(engine, index, key, value),
         Action::Number(index, key, value) => stage.set_number(engine, index, key, value),

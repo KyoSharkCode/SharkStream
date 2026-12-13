@@ -124,9 +124,16 @@ El plan por etapas y su estado están en `README.md`.
   volteos (escala negativa: con caja, el motor solo mira su signo) y estirar
   (`OBS_BOUNDS_STRETCH`). De lado, el puente da al motor la caja al revés, porque encaja
   antes de girar.
+- Recorte (`Crop`, dentro de `Transform`: uno por lienzo y por escena), en píxeles de la
+  imagen de la fuente antes de girarla (`obs_sceneitem_set_crop`, que el motor aplica antes
+  de voltear y girar). `Transform::source_side` dice qué lado de la fuente se ve en cada
+  lado del lienzo. Alt + arrastrar una esquina recorta los dos lados que se juntan ahí;
+  lo que queda conserva su tamaño en el lienzo y la caja pasa a ser la imagen recortada
+  (`recropped` en `canvas_edit.rs`); los números del panel hacen lo mismo. Siempre quedan
+  al menos 8 px. La caja puede medir hasta 10 lienzos (`Placement::LARGEST`).
 - Transiciones (Ajustes): corte, desvanecido (con su duración) o stinger (un vídeo
   `.webm`/`.mov` con transparencia por encima; la escena cambia en el «punto de
-  transición», en ms). Una transición del motor por lienzo (`cut_transition`,
+  transición», en ms o en fotogramas del vídeo, `tp_type`). Una transición del motor por lienzo (`cut_transition`,
   `fade_transition`, `obs_stinger_transition`, en el canal 0 de cada lienzo); el stinger
   vertical puede tener su propio vídeo o usar el horizontal, y sin vídeo es un corte.
   `ss_transition_configure` crea las nuevas y les pasa la escena que se ve;
@@ -144,6 +151,11 @@ El plan por etapas y su estado están en `README.md`.
   250 ms y reabre la textura si cambia. Todo ocurre en el hilo gráfico del motor (los
   cambios de ajustes de las fuentes de vídeo también), así que no lleva candados.
   Pendiente de probar con VSeeFace, Warudo y VNyan.
+- Iconos de la ventana (`src/icons.rs`): se dibujan con líneas y formas, no con
+  caracteres de la fuente (salían a distintas alturas y alguno no existía en ella).
+- Cada cambio de escena deja en el registro cuántos fotogramas se retrasaron en los 4 s
+  siguientes (`watch_scene_change` en `src/app/mod.rs`), para ver si una transición
+  atasca el motor o solo la vista previa.
 - Icono: `assets/icons/sharkstream.*`, generado con `tools/icono/generar_icono.py` (el
   sistema de iconos de la familia, con borde coral y ondas de emisión). Va en el `.exe`
   (`winresource`, en `build.rs`) y en la ventana.
@@ -189,6 +201,8 @@ El plan por etapas y su estado están en `README.md`.
 - 0.1.1: lo mismo, con instalador.
 - 0.1.2: las vistas previas por debajo de todo (los menús ya no quedan detrás),
   transiciones (desvanecido y stinger con transparencia) y la fuente web para overlays.
+- 0.1.3: iconos dibujados (ya no se desalinean), el punto del stinger en fotogramas, el
+  recorte por lienzo y por escena (Alt + arrastrar una esquina) y cajas de hasta 10 lienzos.
 - Mientras se trabaja en la siguiente, la versión lleva `-dev` (por ejemplo
   `0.1.3-dev`); la compilación no deja publicar una versión `-dev`.
 

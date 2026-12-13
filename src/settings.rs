@@ -52,8 +52,11 @@ pub struct Transition {
     /// without a vertical one, the vertical canvas uses the horizontal one.
     pub stinger_h: String,
     pub stinger_v: String,
-    /// When, in the video, the scene changes under it, in milliseconds.
+    /// When, in the video, the scene changes under it: in milliseconds, or
+    /// in frames of the video if `point_in_frames`.
     pub point_ms: u32,
+    pub point_frames: u32,
+    pub point_in_frames: bool,
 }
 
 impl Default for Transition {
@@ -64,6 +67,8 @@ impl Default for Transition {
             stinger_h: String::new(),
             stinger_v: String::new(),
             point_ms: 500,
+            point_frames: 30,
+            point_in_frames: false,
         }
     }
 }
@@ -140,6 +145,9 @@ mod tests {
         assert_eq!(settings.transition.kind, TransitionKind::Stinger);
         assert_eq!(settings.transition.stinger_h, "C:/olas.webm");
         assert_eq!(settings.transition.duration_ms, 300);
+        // Saved before the point could be in frames: it stays in milliseconds.
+        assert!(!settings.transition.point_in_frames);
+        assert_eq!(settings.transition.point_ms, 500);
     }
 
     #[test]

@@ -163,14 +163,17 @@ impl From<SavedPlacement> for Placement {
 
 impl Placement {
     pub const FULL: Placement = Placement { x: 0.5, y: 0.5, w: 1.0, h: 1.0 };
+    /// The largest a box can be, in canvases: room to zoom into a part of the
+    /// picture (an avatar on one side of a wide picture, on the vertical canvas).
+    pub const LARGEST: f32 = 10.0;
 
     /// The same placement, kept inside sensible values.
     pub fn clamped(self) -> Placement {
         Placement {
-            x: self.x.clamp(-0.5, 1.5),
-            y: self.y.clamp(-0.5, 1.5),
-            w: self.w.clamp(0.02, 2.0),
-            h: self.h.clamp(0.02, 2.0),
+            x: self.x.clamp(-4.5, 5.5),
+            y: self.y.clamp(-4.5, 5.5),
+            w: self.w.clamp(0.02, Placement::LARGEST),
+            h: self.h.clamp(0.02, Placement::LARGEST),
         }
     }
 
@@ -191,12 +194,78 @@ pub struct Transform {
     pub flip_v: bool,
     /// The picture fills its box, losing its shape, instead of fitting in it.
     pub stretch: bool,
+    /// What is cut off each side of the picture, before turning it.
+    pub crop: Crop,
+}
+
+/// Pixels of the picture of a source cut off each side (of the picture as the
+/// source gives it, before it is turned or mirrored).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Crop {
+    pub left: u32,
+    pub top: u32,
+    pub right: u32,
+    pub bottom: u32,
+}
+
+impl Crop {
+    /// The least of the picture a crop leaves, in pixels each way.
+    pub const LEAST_VISIBLE: u32 = 8;
+
+    /// This crop, made smaller where it would leave less than
+    /// [`Crop::LEAST_VISIBLE`] of a picture of `width` x `height`.
+    pub fn limited(self, width: u32, height: u32) -> Crop {
+        let keep = |low: u32, high: u32, extent: u32| {
+            let room = extent.saturating_sub(Crop::LEAST_VISIBLE);
+            let low = low.min(room);
+            (low, high.min(room - low))
+        };
+        let (left, right) = keep(self.left, self.right, width);
+        let (top, bottom) = keep(self.top, self.bottom, height);
+        Crop { left, top, right, bottom }
+    }
+
+    pub fn is_empty(self) -> bool {
+        self == Crop::default()
+    }
+
+    /// The size left of a picture of `width` x `height` (at least one pixel).
+    pub fn visible(self, width: u32, height: u32) -> (u32, u32) {
+        (
+            width.saturating_sub(self.left.saturating_add(self.right)).max(1),
+            height.saturating_sub(self.top.saturating_add(self.bottom)).max(1),
+        )
+    }
+
+    /// The side `side` (0 left, 1 top, 2 right, 3 bottom).
+    pub fn side(self, side: usize) -> u32 {
+        [self.left, self.top, self.right, self.bottom][side % 4]
+    }
+
+    pub fn with_side(self, side: usize, value: u32) -> Crop {
+        let mut sides = [self.left, self.top, self.right, self.bottom];
+        sides[side % 4] = value;
+        Crop { left: sides[0], top: sides[1], right: sides[2], bottom: sides[3] }
+    }
 }
 
 impl Transform {
     /// Turned a quarter: the picture lies on its side.
     pub fn sideways(self) -> bool {
         self.rotation % 180 == 90
+    }
+
+    /// The side of the picture of the source (0 left, 1 top, 2 right, 3
+    /// bottom) that is seen on the side `seen` of the canvas: the picture is
+    /// mirrored first and turned after.
+    pub fn source_side(self, seen: usize) -> usize {
+        let turned = (seen % 4 + 4 - (self.rotation as usize / 90) % 4) % 4;
+        match turned {
+            0 | 2 if self.flip_h => 2 - turned,
+            1 | 3 if self.flip_v => 4 - turned,
+            side => side,
+        }
     }
 
     /// Turned by `degrees` more (clockwise; negative, the other way).
@@ -406,8 +475,8 @@ mod tests {
 
     #[test]
     fn placements_are_kept_inside_sensible_values() {
-        let wild = Placement { x: 9.0, y: -9.0, w: 0.0, h: 7.0 }.clamped();
-        assert_eq!(wild, Placement { x: 1.5, y: -0.5, w: 0.02, h: 2.0 });
+        let wild = Placement { x: 9.0, y: -9.0, w: 0.0, h: 17.0 }.clamped();
+        assert_eq!(wild, Placement { x: 5.5, y: -4.5, w: 0.02, h: 10.0 });
         assert_eq!(Placement { x: 0.1, y: 0.9, w: 0.3, h: 0.2 }.centred().x, 0.5);
     }
 
@@ -421,6 +490,44 @@ mod tests {
         assert_eq!(layer.placement_h, Placement { x: 0.8, y: 0.75, w: 0.35, h: 0.35 });
         assert_eq!(layer.placement_v, Placement::FULL);
         assert!(!layer.locked);
+    }
+
+    #[test]
+    fn the_crop_leaves_some_picture() {
+        let crop = Crop { left: 100, top: 0, right: 300, bottom: 50 };
+        assert_eq!(crop.visible(1920, 1080), (1520, 1030));
+        assert_eq!(Crop { left: 5000, ..crop }.visible(1920, 1080).0, 1);
+        let limited = Crop { left: 1000, top: 0, right: 1000, bottom: 2000 }.limited(1920, 1080);
+        assert_eq!(limited, Crop { left: 1000, top: 0, right: 912, bottom: 1072 });
+        assert_eq!(crop.with_side(2, 7).right, 7);
+        assert_eq!(crop.side(6), 300);
+    }
+
+    #[test]
+    fn the_sides_seen_follow_the_turn_and_the_mirror() {
+        let plain = Transform::default();
+        assert_eq!((0..4).map(|seen| plain.source_side(seen)).collect::<Vec<_>>(), [0, 1, 2, 3]);
+        // A quarter clockwise: the left of the source is seen at the top.
+        let turned = plain.rotated(90);
+        assert_eq!(turned.source_side(1), 0);
+        assert_eq!(turned.source_side(2), 1);
+        // Mirrored across: left and right swap, top and bottom stay.
+        let mirrored = Transform { flip_h: true, ..plain };
+        assert_eq!(mirrored.source_side(0), 2);
+        assert_eq!(mirrored.source_side(1), 1);
+        // Mirrored and turned: mirrored first, turned after.
+        let both = Transform { flip_h: true, ..turned };
+        assert_eq!(both.source_side(1), 2);
+    }
+
+    #[test]
+    fn transforms_saved_without_a_crop_are_read() {
+        let old: Transform = serde_json::from_str(r#"{"rotation":90,"flip_h":true}"#).unwrap();
+        assert_eq!(old.crop, Crop::default());
+        assert!(old.sideways() && old.flip_h);
+        let cropped = Transform { crop: Crop { left: 4, top: 3, right: 2, bottom: 1 }, ..old };
+        let back: Transform = serde_json::from_str(&serde_json::to_string(&cropped).unwrap()).unwrap();
+        assert_eq!(back, cropped);
     }
 
     #[test]

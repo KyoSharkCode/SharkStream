@@ -329,7 +329,8 @@ mod bridge {
             duration_ms: u32,
             stinger_h: *const c_char,
             stinger_v: *const c_char,
-            point_ms: u32,
+            point: u32,
+            in_frames: bool,
         ) -> bool;
         pub fn ss_scene_destroy(canvas: c_int, scene: *mut c_void);
         pub fn ss_source_create(kind: *const c_char, name: *const c_char, settings_json: *const c_char) -> *mut c_void;
@@ -350,6 +351,10 @@ mod bridge {
             flip_h: bool,
             flip_v: bool,
             stretch: bool,
+            crop_left: c_int,
+            crop_top: c_int,
+            crop_right: c_int,
+            crop_bottom: c_int,
         );
         pub fn ss_source_set_string(source: *mut c_void, key: *const c_char, value: *const c_char);
         pub fn ss_source_set_bool(source: *mut c_void, key: *const c_char, value: bool);
@@ -517,7 +522,8 @@ impl Engine {
                 transition.duration_ms,
                 horizontal.as_ptr(),
                 vertical.as_ptr(),
-                transition.point_ms,
+                if transition.point_in_frames { transition.point_frames } else { transition.point_ms },
+                transition.point_in_frames,
             )
         };
         log::info(&format!("Transición: {:?}", transition.kind));
@@ -579,6 +585,8 @@ impl Engine {
 
     pub fn place_layer(&self, layer: LayerHandle, canvas: Canvas, placement: Placement, transform: Transform) {
         let placement = placement.clamped();
+        let crop = transform.crop;
+        let side = |pixels: u32| pixels.min(std::ffi::c_int::MAX as u32) as std::ffi::c_int;
         // SAFETY: a layer of this engine, in a scene of `canvas`.
         unsafe {
             bridge::ss_layer_place(
@@ -592,6 +600,10 @@ impl Engine {
                 transform.flip_h,
                 transform.flip_v,
                 transform.stretch,
+                side(crop.left),
+                side(crop.top),
+                side(crop.right),
+                side(crop.bottom),
             )
         };
     }

@@ -6,12 +6,13 @@
 //!
 //! A click chooses the source under the pointer (the one in front); dragging it
 //! moves it, snapping to the edges and the centre of the canvas; dragging a
-//! corner resizes it keeping its shape. A locked source can be chosen but not
-//! moved.
+//! corner resizes it keeping its shape, and with Alt held, crops it instead
+//! (what is left keeps its size on the canvas). A locked source can be chosen
+//! but not moved.
 
 use eframe::egui::{self, pos2, CursorIcon, Pos2, Rect, Ui};
 
-use sharkstream::scenes::{Canvas, Placement, Transform};
+use sharkstream::scenes::{Canvas, Crop, Placement, Transform};
 
 use super::SharkStreamApp;
 use crate::engine::{HEIGHT, WIDTH};
@@ -39,6 +40,9 @@ pub struct Drag {
     from: Pos2,
     /// The picture when the drag began.
     start: CanvasRect,
+    /// Cropping a corner (with Alt): how it was turned and cropped, and the
+    /// size of the picture of the source.
+    cropping: Option<(Transform, (u32, u32))>,
 }
 
 pub fn canvas_size(canvas: Canvas) -> (f32, f32) {
@@ -55,6 +59,7 @@ pub fn picture(placement: Placement, transform: Transform, canvas: Canvas, size:
     let (width, height) = canvas_size(canvas);
     let (box_w, box_h) = (placement.w * width, placement.h * height);
     let (centre_x, centre_y) = (placement.x * width, placement.y * height);
+    let size = size.map(|(w, h)| transform.crop.visible(w, h));
     let size = if transform.stretch {
         None
     } else if transform.sideways() {
@@ -120,6 +125,55 @@ fn resized(start: CanvasRect, corner: usize, point: Pos2) -> CanvasRect {
     [left, top, right, bottom]
 }
 
+/// Canvas pixels per pixel of the source, across and down, for `picture`
+/// showing a source of `size` turned and cropped by `transform`.
+fn picture_scale(picture: CanvasRect, transform: Transform, size: (u32, u32)) -> (f32, f32) {
+    let (w, h) = transform.crop.visible(size.0, size.1);
+    let (seen_w, seen_h) = if transform.sideways() { (h, w) } else { (w, h) };
+    ((picture[2] - picture[0]) / seen_w as f32, (picture[3] - picture[1]) / seen_h as f32)
+}
+
+/// The picture once its crop goes from the one in `transform` to `crop`: it
+/// keeps its scale, and each side whose crop does not change stays where it is.
+pub fn recropped(start: CanvasRect, transform: Transform, size: (u32, u32), crop: Crop) -> CanvasRect {
+    let (scale_x, scale_y) = picture_scale(start, transform, size);
+    let mut picture = start;
+    for seen in 0..4 {
+        let side = transform.source_side(seen);
+        let change = crop.side(side) as f32 - transform.crop.side(side) as f32;
+        match seen {
+            0 => picture[0] += change * scale_x,
+            1 => picture[1] += change * scale_y,
+            2 => picture[2] -= change * scale_x,
+            _ => picture[3] -= change * scale_y,
+        }
+    }
+    picture
+}
+
+/// The crop after dragging `corner` of `start` to `point`: the two sides of
+/// the picture that meet there are cut (or given back) as far as the pointer.
+fn crop_dragged(start: CanvasRect, transform: Transform, size: (u32, u32), corner: usize, point: Pos2) -> Crop {
+    let from = transform.crop;
+    let (scale_x, scale_y) = picture_scale(start, transform, size);
+    if !(scale_x > 0.0 && scale_y > 0.0) {
+        return from;
+    }
+    // Corners 1 and 3 are on the right, 2 and 3 at the bottom; how far in the
+    // pointer is from each side, in pixels of the canvas.
+    let across = if corner.is_multiple_of(2) { (0, point.x - start[0]) } else { (2, start[2] - point.x) };
+    let down = if corner < 2 { (1, point.y - start[1]) } else { (3, start[3] - point.y) };
+    let mut crop = from;
+    for ((seen, inward), scale) in [(across, scale_x), (down, scale_y)] {
+        let side = transform.source_side(seen);
+        let extent = if side.is_multiple_of(2) { size.0 } else { size.1 };
+        let most = extent.saturating_sub(crop.side(side + 2)).saturating_sub(Crop::LEAST_VISIBLE);
+        let value = (from.side(side) as f32 + inward / scale).round().clamp(0.0, most as f32);
+        crop = crop.with_side(side, value as u32);
+    }
+    crop
+}
+
 /// `picture` moved by (`dx`, `dy`), snapping its edges and its centre to the
 /// edges and the centre of the canvas when within `reach`.
 fn moved(start: CanvasRect, dx: f32, dy: f32, canvas: Canvas, reach: f32) -> CanvasRect {
@@ -163,6 +217,7 @@ impl SharkStreamApp {
         let pointer = ui.input(|input| input.pointer.interact_pos()).map(to_canvas);
         let pressed = ui.input(|input| input.pointer.primary_pressed()) && response.hovered();
         let down = ui.input(|input| input.pointer.primary_down());
+        let alt = ui.input(|input| input.modifiers.alt);
 
         let picture_of = |stage: &Stage, index: usize| {
             let layer = &stage.layers()[index];
@@ -178,12 +233,17 @@ impl SharkStreamApp {
                     corner_at(picture_of(stage, index), point, CORNER_REACH * pixel).map(|corner| (index, corner))
                 });
                 if let Some((index, corner)) = corner {
+                    let cropping = stage
+                        .source_size(engine, index)
+                        .filter(|_| alt)
+                        .map(|size| (stage.layers()[index].transform(canvas), size));
                     self.drag = Some(Drag {
                         canvas,
                         index,
                         corner: Some(corner),
                         from: point,
                         start: picture_of(stage, index),
+                        cropping,
                     });
                 } else {
                     // The one in front under the pointer (the list goes from front to back).
@@ -198,6 +258,7 @@ impl SharkStreamApp {
                         corner: None,
                         from: point,
                         start: picture_of(stage, index),
+                        cropping: None,
                     });
                 }
             }
@@ -219,11 +280,27 @@ impl SharkStreamApp {
         // Dragging.
         if let (Some(drag), Some(point)) = (&self.drag, pointer) {
             if drag.canvas == canvas && down {
-                let new = match drag.corner {
-                    Some(corner) => resized(drag.start, corner, point),
-                    None => moved(drag.start, point.x - drag.from.x, point.y - drag.from.y, canvas, SNAP_REACH * pixel),
-                };
-                stage.place(engine, drag.index, canvas, placement_of(new, canvas));
+                match (drag.corner, drag.cropping) {
+                    (Some(corner), Some((transform, size))) => {
+                        let crop = crop_dragged(drag.start, transform, size, corner, point);
+                        let new = recropped(drag.start, transform, size, crop);
+                        let transform = Transform { crop, ..transform };
+                        stage.arrange(engine, drag.index, canvas, placement_of(new, canvas), transform);
+                    }
+                    (corner, _) => {
+                        let new = match corner {
+                            Some(corner) => resized(drag.start, corner, point),
+                            None => moved(
+                                drag.start,
+                                point.x - drag.from.x,
+                                point.y - drag.from.y,
+                                canvas,
+                                SNAP_REACH * pixel,
+                            ),
+                        };
+                        stage.place(engine, drag.index, canvas, placement_of(new, canvas));
+                    }
+                }
             }
         }
         if !down && self.drag.as_ref().is_some_and(|drag| drag.canvas == canvas) {
@@ -234,12 +311,14 @@ impl SharkStreamApp {
         // The pointer says what a drag would do.
         if response.hovered() {
             let icon = match (&self.drag, pointer) {
+                (Some(drag), _) if drag.cropping.is_some() => CursorIcon::Crosshair,
                 (Some(drag), _) if drag.corner.is_some() => corner_icon(drag.corner.unwrap_or(0)),
                 (Some(_), _) => CursorIcon::Grabbing,
                 (None, Some(point)) => {
                     let over_chosen = chosen_here.filter(|&index| !stage.layers()[index].locked);
                     match over_chosen.map(|index| (picture_of(stage, index), index)) {
                         Some((picture, _)) => match corner_at(picture, point, CORNER_REACH * pixel) {
+                            Some(_) if alt => CursorIcon::Crosshair,
                             Some(corner) => corner_icon(corner),
                             None if contains(picture, point) => CursorIcon::Grab,
                             None => CursorIcon::Default,
@@ -323,6 +402,50 @@ mod tests {
             picture(Placement::FULL, stretched, Canvas::Horizontal, Some((640, 480))),
             [0.0, 0.0, 1920.0, 1080.0]
         );
+    }
+
+    #[test]
+    fn a_cropped_picture_has_the_shape_of_what_is_left() {
+        // The right half of a 1920 x 1080 picture cut off: 960 x 1080 fitted in
+        // the whole vertical canvas.
+        let crop = Crop { right: 960, ..Crop::default() };
+        let transform = Transform { crop, ..Transform::default() };
+        let [left, top, right, bottom] = picture(Placement::FULL, transform, Canvas::Vertical, Some((1920, 1080)));
+        assert!((right - left - 1080.0).abs() < 0.01);
+        assert!((bottom - top - 1215.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn cropping_a_corner_cuts_the_two_sides_there() {
+        // A 1920 x 1080 picture shown at half size.
+        let start = [0.0, 0.0, 960.0, 540.0];
+        let size = (1920, 1080);
+        // The bottom right corner taken 100 px in and 50 px up: 200 and 100 px
+        // of the source.
+        let crop = crop_dragged(start, Transform::default(), size, 3, pos2(860.0, 490.0));
+        assert_eq!(crop, Crop { left: 0, top: 0, right: 200, bottom: 100 });
+        // What is left keeps its scale and its top left corner.
+        let after = recropped(start, Transform::default(), size, crop);
+        assert_eq!(after, [0.0, 0.0, 860.0, 490.0]);
+        // Dragged out past the edge: it gives back only what was cut.
+        let back = Transform { crop, ..Transform::default() };
+        let crop = crop_dragged(after, back, size, 3, pos2(2000.0, 2000.0));
+        assert_eq!(crop, Crop::default());
+        // Dragged past the other side: a sliver is left.
+        let crop = crop_dragged(start, Transform::default(), size, 0, pos2(5000.0, 5000.0));
+        assert_eq!(crop, Crop { left: 1912, top: 1072, right: 0, bottom: 0 });
+    }
+
+    #[test]
+    fn cropping_a_turned_picture_cuts_the_side_seen() {
+        // On its side (a quarter clockwise), 1080 wide and 1920 high, at half
+        // size: the top seen is the left of the source.
+        let turned = Transform::default().rotated(90);
+        let start = [0.0, 0.0, 540.0, 960.0];
+        let crop = crop_dragged(start, turned, (1920, 1080), 0, pos2(0.0, 100.0));
+        assert_eq!(crop, Crop { left: 200, ..Crop::default() });
+        let after = recropped(start, turned, (1920, 1080), crop);
+        assert_eq!(after, [0.0, 100.0, 540.0, 960.0]);
     }
 
     #[test]

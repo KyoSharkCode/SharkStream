@@ -196,7 +196,22 @@ impl SharkStreamApp {
                     });
                 }
                 row(ui, tr("Cambio de escena", "Scene change"), |ui| {
-                    ui.add(egui::DragValue::new(&mut chosen.point_ms).range(0..=10_000).speed(10.0).suffix(" ms"));
+                    if chosen.point_in_frames {
+                        ui.add(egui::DragValue::new(&mut chosen.point_frames).range(0..=1_000).speed(0.5));
+                    } else {
+                        ui.add(egui::DragValue::new(&mut chosen.point_ms).range(0..=10_000).speed(10.0));
+                    }
+                    egui::ComboBox::from_id_salt("unidad_transicion")
+                        .width(110.0)
+                        .selected_text(if chosen.point_in_frames {
+                            tr("fotogramas", "frames")
+                        } else {
+                            tr("milisegundos", "milliseconds")
+                        })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut chosen.point_in_frames, true, tr("fotogramas", "frames"));
+                            ui.selectable_value(&mut chosen.point_in_frames, false, tr("milisegundos", "milliseconds"));
+                        });
                     ui.label(small(
                         tr("desde que empieza el vídeo", "after the video starts"),
                         theme::TEXTO_SECUNDARIO,

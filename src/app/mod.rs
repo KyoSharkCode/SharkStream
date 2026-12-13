@@ -125,6 +125,10 @@ pub struct SharkStreamApp {
     /// How the engine is doing, read once a second.
     performance: Performance,
     performance_read: Instant,
+    /// The scene shown, and when it last changed with the frames of the engine
+    /// then: a few seconds after, the log says how many lagged in between.
+    scene_shown: usize,
+    scene_change: Option<(Instant, Performance)>,
     /// Where the recordings go (asked to Windows once).
     recordings_dir: PathBuf,
     /// A volume was changed and is saved once the mouse lets go.
@@ -151,6 +155,7 @@ impl SharkStreamApp {
             let collection = Collection::load().unwrap_or_else(|| Collection::first(&settings.monitor));
             Stage::build(engine, collection)
         });
+        let scene_shown = stage.as_ref().map_or(0, Stage::current);
         let encoder = engine.as_ref().ok().and_then(|engine| {
             engine.configure_transition(&settings.transition);
             engine.start_sound(&settings.desktop_device, &settings.microphone_device);
@@ -183,6 +188,8 @@ impl SharkStreamApp {
             last_frame: Instant::now(),
             performance: Performance::default(),
             performance_read: Instant::now() - Duration::from_secs(5),
+            scene_shown,
+            scene_change: None,
             recordings_dir: paths::recordings_dir(),
             volume_unsaved: false,
             drag: None,
@@ -276,6 +283,28 @@ impl SharkStreamApp {
         if self.performance_read.elapsed() >= Duration::from_secs(1) {
             self.performance = engine.performance();
             self.performance_read = Instant::now();
+        }
+        self.watch_scene_change();
+    }
+
+    /// Writes in the log how many frames the engine could not compose in time
+    /// during a change of scene (its transition included).
+    fn watch_scene_change(&mut self) {
+        let (Some(stage), Ok(engine)) = (&self.stage, &self.engine) else { return };
+        if stage.current() != self.scene_shown {
+            self.scene_shown = stage.current();
+            self.scene_change = Some((Instant::now(), engine.performance()));
+        }
+        if let Some((when, before)) = self.scene_change {
+            if when.elapsed() >= Duration::from_secs(4) {
+                let after = engine.performance();
+                log::info(&format!(
+                    "Cambio de escena: {} de {} fotogramas retrasados en los 4 s siguientes",
+                    after.lagged.saturating_sub(before.lagged),
+                    after.total.saturating_sub(before.total)
+                ));
+                self.scene_change = None;
+            }
         }
     }
 
