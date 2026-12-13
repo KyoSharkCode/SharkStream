@@ -201,6 +201,8 @@ El plan por etapas y su estado están en `README.md`.
 - 0.1.1: lo mismo, con instalador.
 - 0.1.2: las vistas previas por debajo de todo (los menús ya no quedan detrás),
   transiciones (desvanecido y stinger con transparencia) y la fuente web para overlays.
+- 0.1.3: iconos dibujados (ya no se desalinean), el punto del stinger en fotogramas, el
+  recorte por lienzo y por escena (Alt + arrastrar una esquina) y cajas de hasta 10 lienzos.
 - Mientras se trabaja en la siguiente, la versión lleva `-dev` (por ejemplo
   `0.1.3-dev`); la compilación no deja publicar una versión `-dev`.
 
