@@ -10,9 +10,9 @@ use eframe::egui::{self, Align, Layout, RichText, Ui};
 use serde_json::Value;
 
 use sharkstream::i18n::{tr, trf};
-use sharkstream::scenes::{Canvas, Kind, Layer, Placement, BROWSER_HEIGHT, BROWSER_WIDTH};
+use sharkstream::scenes::{Canvas, Crop, Kind, Layer, Placement, Transform, BROWSER_HEIGHT, BROWSER_WIDTH};
 
-use super::{panel_frame, small, Notice, SharkStreamApp};
+use super::{canvas_edit, panel_frame, small, Notice, SharkStreamApp};
 use crate::engine::{Choice, Engine, HEIGHT, WIDTH};
 use crate::icons::{self, Icon};
 use crate::stage::Stage;
@@ -81,6 +81,7 @@ enum Action {
     Lock(usize, bool),
     RenameLayer(usize, String),
     Place(usize, Canvas, Placement),
+    Crop(usize, Canvas, Crop),
     Text(usize, &'static str, String),
     Flag(usize, &'static str, bool),
     Number(usize, &'static str, i64),
@@ -713,12 +714,67 @@ fn placement(ui: &mut Ui, layer: &Layer, index: usize, state: &mut PanelState, a
         if widgets::text_button(ui, &copy, theme::TEXTO_SECUNDARIO).clicked() {
             actions.push(Action::Place(index, other, current));
         }
+        crop(ui, layer, index, canvas, actions);
     });
     if layer.locked {
         ui.label(small(
             tr("Bloqueada: suéltala con el candado para moverla.", "Locked: unlock it with the padlock to move it."),
             theme::TEXTO_SECUNDARIO,
         ));
+    }
+}
+
+/// What is cut off each side of the picture on one canvas, in pixels of the
+/// source.
+fn crop(ui: &mut Ui, layer: &Layer, index: usize, canvas: Canvas, actions: &mut Vec<Action>) {
+    ui.add_space(6.0);
+    ui.label(small(tr("Recorte", "Crop"), theme::TEXTO_SECUNDARIO));
+    let current = layer.transform(canvas).crop;
+    let mut sides = [current.left, current.top, current.right, current.bottom];
+    let labels = [tr("Izquierda", "Left"), tr("Arriba", "Top"), tr("Derecha", "Right"), tr("Abajo", "Bottom")];
+    let mut changed = false;
+    egui::Grid::new(("recorte", index, canvas.index())).num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+        for (value, label) in sides.iter_mut().zip(labels) {
+            ui.label(small(label, theme::TEXTO_SECUNDARIO));
+            if ui.add(egui::DragValue::new(value).speed(2.0).range(0..=16384).suffix(" px")).changed() {
+                changed = true;
+            }
+            ui.end_row();
+        }
+    });
+    if changed {
+        let [left, top, right, bottom] = sides;
+        actions.push(Action::Crop(index, canvas, Crop { left, top, right, bottom }));
+    }
+    if !current.is_empty()
+        && widgets::text_button(ui, tr("Quitar recorte", "Remove crop"), theme::TEXTO_SECUNDARIO).clicked()
+    {
+        actions.push(Action::Crop(index, canvas, Crop::default()));
+    }
+    ui.label(small(
+        tr(
+            "Alt + arrastrar una esquina en la vista previa también recorta.",
+            "Alt + dragging a corner on the preview crops too.",
+        ),
+        theme::TEXTO_SECUNDARIO,
+    ));
+}
+
+/// Crops a source on one canvas keeping the size of its picture on it: what is
+/// left stays where it was and the box follows.
+fn set_crop(engine: &Engine, stage: &mut Stage, index: usize, canvas: Canvas, crop: Crop) {
+    let Some(layer) = stage.layers().get(index) else { return };
+    let (placement, transform) = (layer.placement(canvas), layer.transform(canvas));
+    match stage.source_size(engine, index) {
+        Some(size) => {
+            let crop = crop.limited(size.0, size.1);
+            let start = canvas_edit::picture(placement, transform, canvas, Some(size));
+            let picture = canvas_edit::recropped(start, transform, size, crop);
+            let placement = canvas_edit::placement_of(picture, canvas);
+            stage.arrange(engine, index, canvas, placement, Transform { crop, ..transform });
+        }
+        // Nothing to show yet: the crop waits in the description.
+        None => stage.set_transform(engine, index, canvas, Transform { crop, ..transform }),
     }
 }
 
@@ -755,6 +811,7 @@ fn apply(engine: &Engine, stage: &mut Stage, state: &mut PanelState, action: Act
         Action::Lock(index, locked) => stage.set_locked(index, locked),
         Action::RenameLayer(index, name) => stage.rename_layer(index, &name),
         Action::Place(index, canvas, placement) => stage.place(engine, index, canvas, placement),
+        Action::Crop(index, canvas, crop) => set_crop(engine, stage, index, canvas, crop),
         Action::Text(index, key, value) => stage.set_text(engine, index, key, &value),
         Action::Flag(index, key, value) => stage.set_flag(engine, index, key, value),
         Action::Number(index, key, value) => stage.set_number(engine, index, key, value),

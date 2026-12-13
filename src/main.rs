@@ -69,6 +69,13 @@ fn test_engine() -> ExitCode {
         }
     }
     log::info(&format!("PRUEBA DEL MOTOR: escena con {} capas", stage.layers().len()));
+    // The first one cropped and turned on the vertical canvas, as an avatar can be.
+    if let Some(layer) = stage.layers().first() {
+        let placement = layer.placement(Canvas::Vertical);
+        let crop = sharkstream::scenes::Crop { left: 400, top: 0, right: 400, bottom: 60 };
+        let transform = sharkstream::scenes::Transform { crop, flip_h: true, ..Default::default() };
+        stage.arrange(&engine, 0, Canvas::Vertical, placement, transform);
+    }
     // A fade, the transition by default (if it cannot be made, the log has the error).
     engine.configure_transition(&sharkstream::settings::Transition::default());
     engine.start_sound("", "");

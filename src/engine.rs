@@ -351,6 +351,10 @@ mod bridge {
             flip_h: bool,
             flip_v: bool,
             stretch: bool,
+            crop_left: c_int,
+            crop_top: c_int,
+            crop_right: c_int,
+            crop_bottom: c_int,
         );
         pub fn ss_source_set_string(source: *mut c_void, key: *const c_char, value: *const c_char);
         pub fn ss_source_set_bool(source: *mut c_void, key: *const c_char, value: bool);
@@ -581,6 +585,8 @@ impl Engine {
 
     pub fn place_layer(&self, layer: LayerHandle, canvas: Canvas, placement: Placement, transform: Transform) {
         let placement = placement.clamped();
+        let crop = transform.crop;
+        let side = |pixels: u32| pixels.min(std::ffi::c_int::MAX as u32) as std::ffi::c_int;
         // SAFETY: a layer of this engine, in a scene of `canvas`.
         unsafe {
             bridge::ss_layer_place(
@@ -594,6 +600,10 @@ impl Engine {
                 transform.flip_h,
                 transform.flip_v,
                 transform.stretch,
+                side(crop.left),
+                side(crop.top),
+                side(crop.right),
+                side(crop.bottom),
             )
         };
     }

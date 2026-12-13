@@ -499,7 +499,7 @@ void ss_layer_set_order(void *item, int position)
  * (fractions of the canvas), keeping its shape or, with `stretch`, filling it;
  * turned `rotation` degrees clockwise and mirrored as asked. */
 void ss_layer_place(void *item, int canvas, float x, float y, float width, float height, float rotation, bool flip_h,
-		    bool flip_v, bool stretch)
+		    bool flip_v, bool stretch, int crop_left, int crop_top, int crop_right, int crop_bottom)
 {
 	struct obs_video_info video;
 	if (!canvas_video_info(canvas, &video))
@@ -515,8 +515,11 @@ void ss_layer_place(void *item, int canvas, float x, float y, float width, float
 	vec2_set(&position, (float)video.base_width * x, (float)video.base_height * y);
 	/* With a box, only the sign of the scale counts: it mirrors. */
 	vec2_set(&scale, flip_h ? -1.0f : 1.0f, flip_v ? -1.0f : 1.0f);
+	/* In pixels of the picture of the source, before it is turned. */
+	struct obs_sceneitem_crop crop = {crop_left, crop_top, crop_right, crop_bottom};
 
 	obs_sceneitem_defer_update_begin(item);
+	obs_sceneitem_set_crop(item, &crop);
 	obs_sceneitem_set_alignment(item, OBS_ALIGN_CENTER);
 	obs_sceneitem_set_bounds_type(item, stretch ? OBS_BOUNDS_STRETCH : OBS_BOUNDS_SCALE_INNER);
 	obs_sceneitem_set_bounds_alignment(item, OBS_ALIGN_CENTER);

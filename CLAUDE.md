@@ -124,6 +124,13 @@ El plan por etapas y su estado están en `README.md`.
   volteos (escala negativa: con caja, el motor solo mira su signo) y estirar
   (`OBS_BOUNDS_STRETCH`). De lado, el puente da al motor la caja al revés, porque encaja
   antes de girar.
+- Recorte (`Crop`, dentro de `Transform`: uno por lienzo y por escena), en píxeles de la
+  imagen de la fuente antes de girarla (`obs_sceneitem_set_crop`, que el motor aplica antes
+  de voltear y girar). `Transform::source_side` dice qué lado de la fuente se ve en cada
+  lado del lienzo. Alt + arrastrar una esquina recorta los dos lados que se juntan ahí;
+  lo que queda conserva su tamaño en el lienzo y la caja pasa a ser la imagen recortada
+  (`recropped` en `canvas_edit.rs`); los números del panel hacen lo mismo. Siempre quedan
+  al menos 8 px. La caja puede medir hasta 10 lienzos (`Placement::LARGEST`).
 - Transiciones (Ajustes): corte, desvanecido (con su duración) o stinger (un vídeo
   `.webm`/`.mov` con transparencia por encima; la escena cambia en el «punto de
   transición», en ms o en fotogramas del vídeo, `tp_type`). Una transición del motor por lienzo (`cut_transition`,
