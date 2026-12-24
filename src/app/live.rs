@@ -220,7 +220,7 @@ impl SharkStreamApp {
                 ui.label(small_bold(tr("Conectando con Twitch…", "Connecting to Twitch…"), theme::AVISO));
             }
             Live::On { since, speed } => {
-                let mut text = trf("● EN DIRECTO {}", "● LIVE {}", &[&clock(since.elapsed())]);
+                let mut text = trf("EN DIRECTO {}", "LIVE {}", &[&clock(since.elapsed())]);
                 if speed.kbps > 0 {
                     text = format!("{text} · {} kbps", speed.kbps);
                 }
@@ -233,7 +233,7 @@ impl SharkStreamApp {
                         "Frames that could not go out: the connection or the graphics card are struggling.",
                     ));
                 }
-                ui.label(small_bold(&text, theme::ERROR));
+                widgets::status(ui, &text, theme::TAM_TEXTO, theme::ERROR);
                 if stop {
                     self.stop_stream();
                 }

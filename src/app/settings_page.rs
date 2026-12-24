@@ -9,15 +9,17 @@ use sharkstream::log;
 use sharkstream::settings::{Transition, TransitionKind, STREAM_BITRATES};
 
 use super::live::Account;
-use super::{open_page, small, SharkStreamApp};
+use super::{about, open_page, small, Page, SharkStreamApp};
 use crate::engine::{Choice, Sound};
 use crate::theme;
-use crate::widgets::{self, ButtonKind};
+use crate::widgets::{self, ButtonKind, Direction};
 
 /// The width of the column of the settings.
-const COLUMN: f32 = 560.0;
+const COLUMN: f32 = 620.0;
 /// The width of the label in front of each choice.
-const LABEL: f32 = 150.0;
+const LABEL: f32 = 170.0;
+/// The width of the lists to choose from.
+const LIST: f32 = 300.0;
 
 /// The options offered, read from the engine when the page opens.
 #[derive(Default)]
@@ -52,11 +54,18 @@ impl SharkStreamApp {
                 ui.set_max_width(COLUMN);
                 ui.with_layout(Layout::top_down(Align::Min), |ui| {
                     ui.add_space(8.0);
-                    ui.label(RichText::new(tr("Ajustes", "Settings")).font(theme::bold(theme::TAM_TITULO)));
+                    widgets::bar(ui, theme::ALTO_BOTON, |ui| {
+                        let back = tr("Volver a la vista previa", "Back to the preview");
+                        if widgets::framed_icon_button(ui, "atras", back, false).clicked() {
+                            self.page = Page::Preview;
+                        }
+                        ui.label(RichText::new(tr("Ajustes", "Settings")).font(theme::bold(theme::TAM_TITULO)));
+                    });
                     self.sound_section(ui, &mut changes);
                     self.transition_section(ui, &mut changes);
                     self.stream_section(ui, &mut changes);
                     self.account_section(ui);
+                    about::section(ui);
                     ui.add_space(16.0);
                 });
             });
@@ -98,165 +107,186 @@ impl SharkStreamApp {
     }
 
     fn sound_section(&mut self, ui: &mut Ui, changes: &mut Vec<Change>) {
-        heading(ui, tr("Sonido", "Sound"));
-        ui.label(small(
-            tr(
-                "Si un medidor de abajo no se mueve con el sonido, prueba con otro dispositivo.",
-                "If a meter below does not move with the sound, try another device.",
-            ),
-            theme::TEXTO_SECUNDARIO,
-        ));
-        ui.add_space(4.0);
-        let windows_default = tr("El de Windows", "The Windows one");
-        for (sound, current, options) in [
-            (Sound::Desktop, &self.settings.desktop_device, &self.lists.desktop),
-            (Sound::Microphone, &self.settings.microphone_device, &self.lists.microphone),
-        ] {
-            row(ui, sound.name(), |ui| {
-                if let Some(id) = choice_box(ui, sound.name(), current, windows_default, options) {
-                    changes.push(Change::Device(sound, id));
-                }
-            });
-        }
-        ui.add_space(2.0);
-        if widgets::text_button(ui, tr("Buscar dispositivos otra vez", "Look for devices again"), theme::ACENTO)
-            .on_hover_text(tr(
-                "Por si conectaste o encendiste algo con la aplicación abierta.",
-                "In case you plugged in or switched on something with the application open.",
-            ))
-            .clicked()
-        {
-            self.refresh_lists();
-        }
+        card(ui, tr("Sonido", "Sound"), |ui| {
+            ui.label(small(
+                tr(
+                    "Si el medidor de uno no se mueve con el sonido, prueba con otro dispositivo.",
+                    "If the meter of one does not move with the sound, try another device.",
+                ),
+                theme::TEXTO_SECUNDARIO,
+            ));
+            ui.add_space(4.0);
+            let windows_default = tr("El de Windows", "The Windows one");
+            for (index, (sound, current, options)) in [
+                (Sound::Desktop, &self.settings.desktop_device, &self.lists.desktop),
+                (Sound::Microphone, &self.settings.microphone_device, &self.lists.microphone),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let levels = self.levels[index];
+                row(ui, sound.name(), |ui| {
+                    if let Some(id) = choice_box(ui, sound.name(), current, windows_default, options) {
+                        changes.push(Change::Device(sound, id));
+                    }
+                    ui.vertical(|ui| {
+                        ui.add_space(4.0);
+                        for level in levels {
+                            widgets::meter(ui, ui.available_width(), 6.0, Direction::Across, level, false);
+                        }
+                    });
+                });
+            }
+            ui.add_space(2.0);
+            if widgets::text_button(ui, tr("Buscar dispositivos otra vez", "Look for devices again"), theme::ACENTO)
+                .on_hover_text(tr(
+                    "Por si conectaste o encendiste algo con la aplicación abierta.",
+                    "In case you plugged in or switched on something with the application open.",
+                ))
+                .clicked()
+            {
+                self.refresh_lists();
+            }
+        });
     }
 
     fn transition_section(&self, ui: &mut Ui, changes: &mut Vec<Change>) {
-        heading(ui, tr("Transiciones", "Transitions"));
-        let current = self.settings.transition.clone();
-        let mut chosen = current.clone();
-        row(ui, tr("Al cambiar de escena", "When the scene changes"), |ui| {
-            let name = |kind: TransitionKind| match kind {
-                TransitionKind::Cut => tr("Corte", "Cut"),
-                TransitionKind::Fade => tr("Desvanecido", "Fade"),
-                TransitionKind::Stinger => tr("Stinger (un vídeo)", "Stinger (a video)"),
-            };
-            egui::ComboBox::from_id_salt("transicion").width(300.0).selected_text(name(chosen.kind)).show_ui(
-                ui,
-                |ui| {
-                    for kind in [TransitionKind::Cut, TransitionKind::Fade, TransitionKind::Stinger] {
-                        ui.selectable_value(&mut chosen.kind, kind, name(kind));
-                    }
-                },
-            );
-        });
-        match chosen.kind {
-            TransitionKind::Cut => {}
-            TransitionKind::Fade => {
-                row(ui, tr("Duración", "Duration"), |ui| {
-                    ui.add(egui::Slider::new(&mut chosen.duration_ms, 100..=2000).suffix(" ms").step_by(50.0));
-                });
-            }
-            TransitionKind::Stinger => {
-                ui.label(small(
+        card(ui, tr("Transiciones", "Transitions"), |ui| {
+            let current = self.settings.transition.clone();
+            let mut chosen = current.clone();
+            row(ui, tr("Al cambiar de escena", "When the scene changes"), |ui| {
+                let name = |kind: TransitionKind| match kind {
+                    TransitionKind::Cut => tr("Corte", "Cut"),
+                    TransitionKind::Fade => tr("Desvanecido", "Fade"),
+                    TransitionKind::Stinger => tr("Stinger (un video)", "Stinger (a video)"),
+                };
+                egui::ComboBox::from_id_salt("transicion").width(LIST).selected_text(name(chosen.kind)).show_ui(
+                    ui,
+                    |ui| {
+                        for kind in [TransitionKind::Cut, TransitionKind::Fade, TransitionKind::Stinger] {
+                            ui.selectable_value(&mut chosen.kind, kind, name(kind));
+                        }
+                    },
+                );
+            });
+            match chosen.kind {
+                TransitionKind::Cut => {}
+                TransitionKind::Fade => {
+                    row(ui, tr("Duración", "Duration"), |ui| {
+                        let mut duration = chosen.duration_ms as f32;
+                        if widgets::slider(ui, &mut duration, 100.0..=2000.0, 50.0, 200.0, Direction::Across).changed()
+                        {
+                            chosen.duration_ms = duration as _;
+                        }
+                        ui.label(format!("{} ms", chosen.duration_ms));
+                    });
+                }
+                TransitionKind::Stinger => {
+                    ui.label(small(
                     tr(
-                        "Un vídeo con transparencia (.webm o .mov) que pasa por encima mientras la escena cambia debajo.",
+                        "Un video con transparencia (.webm o .mov) que pasa por encima mientras la escena cambia debajo.",
                         "A video with transparency (.webm or .mov) that plays on top while the scene changes underneath.",
                     ),
                     theme::TEXTO_SECUNDARIO,
                 ));
-                for (label, path, empty) in [
-                    (
-                        tr("Vídeo horizontal", "Horizontal video"),
-                        &mut chosen.stinger_h,
-                        tr("Ninguno todavía", "None yet"),
-                    ),
-                    (
-                        tr("Vídeo vertical", "Vertical video"),
-                        &mut chosen.stinger_v,
-                        tr("El mismo que el horizontal", "The same as the horizontal one"),
-                    ),
-                ] {
-                    row(ui, label, |ui| {
-                        let shown = std::path::Path::new(path.as_str())
-                            .file_name()
-                            .map(|name| name.to_string_lossy().into_owned())
-                            .unwrap_or_else(|| empty.to_string());
-                        ui.add(egui::Label::new(small(shown, theme::TEXTO)).truncate());
-                        if widgets::text_button(ui, tr("Elegir…", "Choose…"), theme::ACENTO).clicked() {
-                            if let Some(file) = pick_video() {
-                                *path = file;
+                    for (label, path, empty) in [
+                        (
+                            tr("Video horizontal", "Horizontal video"),
+                            &mut chosen.stinger_h,
+                            tr("Ninguno todavía", "None yet"),
+                        ),
+                        (
+                            tr("Video vertical", "Vertical video"),
+                            &mut chosen.stinger_v,
+                            tr("El mismo que el horizontal", "The same as the horizontal one"),
+                        ),
+                    ] {
+                        row(ui, label, |ui| {
+                            let shown = std::path::Path::new(path.as_str())
+                                .file_name()
+                                .map(|name| name.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| empty.to_string());
+                            ui.add(egui::Label::new(small(shown, theme::TEXTO)).truncate());
+                            if widgets::text_button(ui, tr("Elegir…", "Choose…"), theme::ACENTO).clicked() {
+                                if let Some(file) = pick_video() {
+                                    *path = file;
+                                }
                             }
+                            if !path.is_empty()
+                                && widgets::text_button(ui, tr("Quitar", "Remove"), theme::TEXTO_SECUNDARIO).clicked()
+                            {
+                                path.clear();
+                            }
+                        });
+                    }
+                    row(ui, tr("Cambio de escena", "Scene change"), |ui| {
+                        if chosen.point_in_frames {
+                            ui.add(egui::DragValue::new(&mut chosen.point_frames).range(0..=1_000).speed(0.5));
+                        } else {
+                            ui.add(egui::DragValue::new(&mut chosen.point_ms).range(0..=10_000).speed(10.0));
                         }
-                        if !path.is_empty()
-                            && widgets::text_button(ui, tr("Quitar", "Remove"), theme::TEXTO_SECUNDARIO).clicked()
-                        {
-                            path.clear();
-                        }
+                        egui::ComboBox::from_id_salt("unidad_transicion")
+                            .width(110.0)
+                            .selected_text(if chosen.point_in_frames {
+                                tr("fotogramas", "frames")
+                            } else {
+                                tr("milisegundos", "milliseconds")
+                            })
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut chosen.point_in_frames, true, tr("fotogramas", "frames"));
+                                ui.selectable_value(
+                                    &mut chosen.point_in_frames,
+                                    false,
+                                    tr("milisegundos", "milliseconds"),
+                                );
+                            });
+                        ui.label(small(
+                            tr("desde que empieza el video", "after the video starts"),
+                            theme::TEXTO_SECUNDARIO,
+                        ));
                     });
                 }
-                row(ui, tr("Cambio de escena", "Scene change"), |ui| {
-                    if chosen.point_in_frames {
-                        ui.add(egui::DragValue::new(&mut chosen.point_frames).range(0..=1_000).speed(0.5));
-                    } else {
-                        ui.add(egui::DragValue::new(&mut chosen.point_ms).range(0..=10_000).speed(10.0));
-                    }
-                    egui::ComboBox::from_id_salt("unidad_transicion")
-                        .width(110.0)
-                        .selected_text(if chosen.point_in_frames {
-                            tr("fotogramas", "frames")
-                        } else {
-                            tr("milisegundos", "milliseconds")
-                        })
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut chosen.point_in_frames, true, tr("fotogramas", "frames"));
-                            ui.selectable_value(&mut chosen.point_in_frames, false, tr("milisegundos", "milliseconds"));
-                        });
-                    ui.label(small(
-                        tr("desde que empieza el vídeo", "after the video starts"),
-                        theme::TEXTO_SECUNDARIO,
-                    ));
-                });
             }
-        }
-        if chosen != current {
-            changes.push(Change::Transition(chosen));
-        }
+            if chosen != current {
+                changes.push(Change::Transition(chosen));
+            }
+        });
     }
 
     fn stream_section(&self, ui: &mut Ui, changes: &mut Vec<Change>) {
-        heading(ui, tr("Directo", "Stream"));
-        row(ui, tr("Calidad", "Quality"), |ui| {
-            let label = |kbps: u32| {
-                let note = match kbps {
-                    6000 => tr(" (la que recomienda Twitch)", " (the one Twitch recommends)"),
-                    k if k <= 3000 => tr(" (para conexiones lentas)", " (for slow connections)"),
-                    _ => "",
+        card(ui, tr("Directo", "Stream"), |ui| {
+            row(ui, tr("Calidad", "Quality"), |ui| {
+                let label = |kbps: u32| {
+                    let note = match kbps {
+                        6000 => tr(" (la que recomienda Twitch)", " (the one Twitch recommends)"),
+                        k if k <= 3000 => tr(" (para conexiones lentas)", " (for slow connections)"),
+                        _ => "",
+                    };
+                    format!("{kbps} kbps{note}")
                 };
-                format!("{kbps} kbps{note}")
-            };
-            let mut chosen = self.settings.stream_bitrate;
-            egui::ComboBox::from_id_salt("calidad").width(300.0).selected_text(label(chosen)).show_ui(ui, |ui| {
-                for kbps in STREAM_BITRATES {
-                    ui.selectable_value(&mut chosen, kbps, label(kbps));
+                let mut chosen = self.settings.stream_bitrate;
+                egui::ComboBox::from_id_salt("calidad").width(LIST).selected_text(label(chosen)).show_ui(ui, |ui| {
+                    for kbps in STREAM_BITRATES {
+                        ui.selectable_value(&mut chosen, kbps, label(kbps));
+                    }
+                });
+                if chosen != self.settings.stream_bitrate {
+                    changes.push(Change::Bitrate(chosen));
                 }
             });
-            if chosen != self.settings.stream_bitrate {
-                changes.push(Change::Bitrate(chosen));
-            }
+            ui.label(small(
+                tr(
+                    "Cuanto más alta, mejor se ve, pero tu conexión tiene que poder subirla con margen.",
+                    "Higher looks better, but your connection has to be able to upload it with room to spare.",
+                ),
+                theme::TEXTO_SECUNDARIO,
+            ));
         });
-        ui.label(small(
-            tr(
-                "Cuanto más alta, mejor se ve, pero tu conexión tiene que poder subirla con margen.",
-                "Higher looks better, but your connection has to be able to upload it with room to spare.",
-            ),
-            theme::TEXTO_SECUNDARIO,
-        ));
     }
 
     fn account_section(&mut self, ui: &mut Ui) {
-        heading(ui, tr("Cuenta de Twitch", "Twitch account"));
         let mut action = None;
-        match &self.account {
+        card(ui, tr("Cuenta de Twitch", "Twitch account"), |ui| match &self.account {
             Account::Checking => {
                 ui.label(small(tr("Comprobando la cuenta…", "Checking the account…"), theme::TEXTO_SECUNDARIO));
             }
@@ -339,7 +369,7 @@ impl SharkStreamApp {
                     }
                 });
             }
-        }
+        });
         match action {
             Some(AccountAction::Connect) => {
                 self.account_error = None;
@@ -361,23 +391,30 @@ enum AccountAction {
     Disconnect,
 }
 
-fn heading(ui: &mut Ui, text: &str) {
+/// A titled block of the page, as wide as the column.
+pub(super) fn card(ui: &mut Ui, title: &str, content: impl FnOnce(&mut Ui)) {
     ui.add_space(14.0);
-    ui.label(RichText::new(text).font(theme::bold(15.0)).color(theme::TEXTO));
-    ui.add_space(2.0);
+    ui.label(RichText::new(title).font(theme::bold(theme::TAM_TEXTO)).color(theme::TEXTO));
+    ui.add_space(4.0);
+    egui::Frame::NONE
+        .fill(theme::PANEL)
+        .stroke(egui::Stroke::new(1.0, theme::BORDE))
+        .corner_radius(theme::RADIO)
+        .inner_margin(18.0)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            content(ui);
+        });
 }
 
 /// A label and, beside it, what it sets.
 fn row(ui: &mut Ui, label: &str, content: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(LABEL, 24.0), egui::Sense::hover());
-        ui.painter().text(
-            rect.left_center(),
-            egui::Align2::LEFT_CENTER,
-            label,
-            theme::body(theme::TAM_TEXTO),
-            theme::TEXTO_SECUNDARIO,
-        );
+        let size = egui::vec2(LABEL, ui.spacing().interact_size.y);
+        ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
+            ui.set_min_size(size);
+            ui.add(egui::Label::new(widgets::caption_text(label)).wrap());
+        });
         content(ui);
     });
 }
@@ -395,7 +432,7 @@ fn choice_box(ui: &mut Ui, salt: &str, current: &str, default_name: &str, option
             .unwrap_or_else(|| tr("No está conectado ahora", "Not connected right now").to_string())
     };
     let mut chosen = current.to_string();
-    egui::ComboBox::from_id_salt(salt).width(COLUMN - LABEL - 16.0).selected_text(selected).show_ui(ui, |ui| {
+    egui::ComboBox::from_id_salt(salt).width(LIST).selected_text(selected).show_ui(ui, |ui| {
         ui.selectable_value(&mut chosen, String::new(), default_name);
         for option in options {
             ui.selectable_value(&mut chosen, option.id.clone(), &option.name);
@@ -408,8 +445,8 @@ fn choice_box(ui: &mut Ui, salt: &str, current: &str, default_name: &str, option
 #[cfg(windows)]
 fn pick_video() -> Option<String> {
     let file = rfd::FileDialog::new()
-        .set_title(tr("Elige el vídeo de la transición", "Choose the transition video"))
-        .add_filter(tr("Vídeos", "Videos"), &["webm", "mov", "mp4", "mkv"])
+        .set_title(tr("Elige el video de la transición", "Choose the transition video"))
+        .add_filter(tr("Videos", "Videos"), &["webm", "mov", "mp4", "mkv"])
         .pick_file()?;
     Some(sharkstream::paths::for_engine(&file))
 }
