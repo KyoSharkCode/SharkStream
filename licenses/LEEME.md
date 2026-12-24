@@ -27,7 +27,7 @@ Los textos están en `motor/`.
 | x264 r3106 | Codificar video con el procesador | GPL 2.0 o posterior | `x264.txt` |
 | LAME 3.100 (dentro de FFmpeg) | Audio MP3 | LGPL 2.0 o posterior | `LAME.txt` |
 | Qt 6.11.1 (`Qt6Core`, `Qt6Gui`, `Qt6Widgets`) | Lo pide la fuente web | LGPL 3.0 | `Qt-LGPL-3.0.txt`, `GPL-3.0.txt` |
-| Chromium Embedded Framework (rama 7871) y Chromium | La fuente web | BSD y otras | `CEF-BSD.txt` |
+| Chromium Embedded Framework (rama 7871) y Chromium | La fuente web | BSD y otras | `CEF-BSD.txt`, `CEF-creditos.html` |
 | pthreads-win32 | Hilos del motor | LGPL 2.1 | `pthreads-win32.txt` |
 | SRT 1.5.2, libdatachannel 0.24.2 | Conexiones del motor | MPL 2.0 | `SRT.txt`, `libdatachannel.txt` |
 | librist 0.2.7, Mbed TLS 3.6.4, curl 8.12.1 | Conexiones del motor | BSD, Apache 2.0, licencia de curl | `librist.txt`, `MbedTLS.txt`, `curl.txt` |
