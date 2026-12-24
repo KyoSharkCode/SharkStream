@@ -3,15 +3,41 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::{self, Language};
 use crate::{log, paths};
 
 /// The bitrates offered for the stream, in kbps. Twitch recommends at most
 /// 6000.
 pub const STREAM_BITRATES: [u32; 4] = [2500, 3500, 4500, 6000];
 
+/// The language the user chose for the interface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum LanguageChoice {
+    #[serde(rename = "es")]
+    Spanish,
+    #[serde(rename = "en")]
+    English,
+    /// The one of Windows; also for a language this version does not have.
+    #[default]
+    #[serde(rename = "auto", other)]
+    Auto,
+}
+
+impl LanguageChoice {
+    pub fn language(self) -> Language {
+        match self {
+            LanguageChoice::Auto => i18n::system_language(),
+            LanguageChoice::Spanish => Language::Spanish,
+            LanguageChoice::English => Language::English,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    /// The language of the interface.
+    pub language: LanguageChoice,
     /// The device for the sound of the computer; empty: the one of Windows.
     pub desktop_device: String,
     /// The microphone; empty: the one of Windows.
@@ -79,6 +105,7 @@ impl Default for Transition {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
+            language: LanguageChoice::Auto,
             desktop_device: String::new(),
             microphone_device: String::new(),
             monitor: String::new(),
@@ -154,6 +181,19 @@ mod tests {
         // Saved before the point could be in frames: it stays in milliseconds.
         assert!(!settings.transition.point_in_frames);
         assert_eq!(settings.transition.point_ms, 500);
+    }
+
+    #[test]
+    fn the_language_is_kept() {
+        assert_eq!(Settings::parse("{}").language, LanguageChoice::Auto);
+        for choice in [LanguageChoice::Auto, LanguageChoice::Spanish, LanguageChoice::English] {
+            let text = serde_json::to_string(&Settings { language: choice, ..Default::default() }).unwrap();
+            assert_eq!(Settings::parse(&text).language, choice);
+        }
+        assert!(serde_json::to_string(&LanguageChoice::English).unwrap().contains("en"));
+        // One of a later version: the one of Windows, and the rest is kept.
+        let settings = Settings::parse(r#"{"language": "ja", "stream_bitrate": 4500}"#);
+        assert_eq!((settings.language, settings.stream_bitrate), (LanguageChoice::Auto, 4500));
     }
 
     #[test]

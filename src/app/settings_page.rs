@@ -4,9 +4,9 @@
 
 use eframe::egui::{self, Align, Layout, RichText, Ui};
 
-use sharkstream::i18n::{tr, trf};
+use sharkstream::i18n::{set_language, tr, trf};
 use sharkstream::log;
-use sharkstream::settings::{Transition, TransitionKind, STREAM_BITRATES};
+use sharkstream::settings::{LanguageChoice, Transition, TransitionKind, STREAM_BITRATES};
 
 use super::live::Account;
 use super::{about, open_page, small, Page, SharkStreamApp};
@@ -61,6 +61,7 @@ impl SharkStreamApp {
                         }
                         ui.label(RichText::new(tr("Ajustes", "Settings")).font(theme::bold(theme::TAM_TITULO)));
                     });
+                    self.language_section(ui);
                     self.sound_section(ui, &mut changes);
                     self.transition_section(ui, &mut changes);
                     self.stream_section(ui, &mut changes);
@@ -104,6 +105,29 @@ impl SharkStreamApp {
             }
         }
         self.settings.save();
+    }
+
+    fn language_section(&mut self, ui: &mut Ui) {
+        card(ui, tr("Idioma", "Language"), |ui| {
+            ui.horizontal(|ui| {
+                for (choice, name) in [
+                    (LanguageChoice::Auto, tr("Automático", "Automatic")),
+                    (LanguageChoice::Spanish, "Español"),
+                    (LanguageChoice::English, "English"),
+                ] {
+                    let chosen = self.settings.language == choice;
+                    if widgets::tab(ui, name, chosen).clicked() && !chosen {
+                        self.settings.language = choice;
+                        set_language(choice.language());
+                        self.settings.save();
+                    }
+                }
+            });
+            ui.label(small(
+                tr("Automático usa el idioma de Windows.", "Automatic follows the language of Windows."),
+                theme::TEXTO_SECUNDARIO,
+            ));
+        });
     }
 
     fn sound_section(&mut self, ui: &mut Ui, changes: &mut Vec<Change>) {

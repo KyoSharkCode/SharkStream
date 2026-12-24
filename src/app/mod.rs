@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, pos2, vec2, Align, Color32, Layout, Rect, RichText, Stroke, StrokeKind, Ui};
 
-use sharkstream::i18n::{language, tr, trf, Language};
+use sharkstream::i18n::{language, set_language, tr, trf, Language};
 use sharkstream::scenes::{Canvas, Collection, Placement, Transform};
 use sharkstream::settings::Settings;
 use sharkstream::twitch::Twitch;
@@ -160,6 +160,8 @@ impl SharkStreamApp {
         theme::install(&cc.egui_ctx);
 
         let settings = Settings::load();
+        // Before the engine and the first scene, whose names are in it.
+        set_language(settings.language.language());
         let engine = Engine::start();
         let transition_in_engine = settings.transition.clone();
         let stage = engine.as_ref().ok().map(|engine| {

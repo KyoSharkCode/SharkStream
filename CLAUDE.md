@@ -263,6 +263,11 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
 ## Convenciones (las de SharkTools)
 
 - Documentación, textos de la interfaz, nombres de carpetas y flujos, en español.
-- Textos de la interfaz en español e inglés.
+- Textos de la interfaz en español e inglés, con el mismo `src/i18n.rs` que el resto de la
+  familia: `tr("…", "…")` donde se usa cada texto. El idioma se elige en Ajustes
+  (`LanguageChoice`; «Automático» es el de Windows) y se guarda en `ajustes.json`. Los
+  nombres de escenas y fuentes son de quien los escribe: no se traducen al cambiarlo.
+- La web, en español e inglés como la de SharkDown: cada texto va dos veces (`.es` y `.en`),
+  botón ES/EN y `?lang=en`; sin elegir, el del navegador. No guarda nada.
 - Versiones en GitHub Releases con etiqueta `vX.Y.Z` e instalador de Inno Setup
   `…-Setup.exe`, para que SharkTools pueda instalarla desde su catálogo.

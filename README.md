@@ -25,7 +25,7 @@ escrita en Rust (la ventana es nativa, sin navegador embebido). Está en acceso 
 - **Graba y transmite con la tarjeta gráfica** (NVENC, AMF o QuickSync) o, si no hay, con el
   procesador. Las grabaciones son MP4 que siguen siendo legibles si el equipo se apaga a
   mitad, y van a la carpeta `SharkStream` de tus videos.
-- **En español y en inglés,** según el idioma de Windows.
+- **En español y en inglés:** sigue el idioma de Windows o el que elijas en Ajustes.
 
 Por ahora el directo es del lienzo horizontal; el vertical se puede grabar. Lo que viene
 después está en el [plan](docs/PLAN.md).
