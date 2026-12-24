@@ -19,6 +19,8 @@ escrita en Rust (la ventana es nativa, sin navegador embebido). Está en acceso 
 - **Tus escenas, contigo.** Importa el archivo de escenas de otros programas de streaming y
   exporta las tuyas, con los enlaces de tus fuentes web o sin ellos. La misma fuente puede
   estar en varias escenas, con un sitio distinto en cada una.
+- **Contorno y brillo.** Un borde del color y el grosor que quieras y una luz alrededor de tu
+  avatar, de una imagen o de una página, sin instalar nada aparte.
 - **Edición con el ratón.** Mueve, cambia el tamaño, recorta, gira y voltea cada fuente en su
   vista previa, con imán a los bordes y al centro.
 - **Transiciones.** Corte, desvanecido o stinger: un video con transparencia que pasa por

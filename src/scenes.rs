@@ -105,6 +105,12 @@ impl Kind {
         }
     }
 
+    /// Whether its picture can have a transparent background, so a stroke or a
+    /// glow can go around it.
+    pub fn takes_effects(self) -> bool {
+        matches!(self, Kind::Spout | Kind::Image | Kind::Browser)
+    }
+
     /// The settings a new layer starts with.
     pub fn default_settings(self) -> Value {
         match self {
@@ -128,6 +134,65 @@ impl Kind {
             (_, Canvas::Horizontal) => Placement::FULL,
             (_, Canvas::Vertical) => Placement { x: 0.5, y: 0.25, w: 1.0, h: 0.5 },
         }
+    }
+}
+
+/// The stroke and the glow around the picture of a source with a transparent
+/// background. The sizes are for a picture 1080 high, so they do not change if
+/// it comes larger or smaller.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Effects {
+    pub stroke: bool,
+    /// Red, green and blue.
+    pub stroke_color: [u8; 3],
+    pub stroke_size: f32,
+    pub glow: bool,
+    pub glow_color: [u8; 3],
+    pub glow_size: f32,
+    /// From 0 to 1.
+    pub glow_strength: f32,
+}
+
+impl Default for Effects {
+    fn default() -> Effects {
+        Effects {
+            stroke: false,
+            stroke_color: [255, 255, 255],
+            stroke_size: 6.0,
+            glow: false,
+            glow_color: [0x6F, 0xE3, 0xF0],
+            glow_size: 60.0,
+            glow_strength: 0.6,
+        }
+    }
+}
+
+impl Effects {
+    pub const LARGEST_STROKE: f32 = 40.0;
+    pub const LARGEST_GLOW: f32 = 200.0;
+
+    fn is_default(&self) -> bool {
+        *self == Effects::default()
+    }
+
+    /// What the filter of the engine takes (motor/puente/brillo.c), or nothing
+    /// if both are off.
+    pub fn settings(&self) -> Option<Value> {
+        let color = |[red, green, blue]: [u8; 3]| u32::from_le_bytes([red, green, blue, 0]);
+        (self.stroke || self.glow).then(|| {
+            json!({
+                "stroke": self.stroke,
+                "stroke_color": color(self.stroke_color),
+                "stroke_size": self.stroke_size.clamp(1.0, Effects::LARGEST_STROKE),
+                "glow": self.glow,
+                "glow_color": color(self.glow_color),
+                "glow_size": self.glow_size.clamp(5.0, Effects::LARGEST_GLOW),
+                // At the edge of the picture there is half the light: more than
+                // twice leaves the edge at its brightest.
+                "glow_strength": self.glow_strength.clamp(0.0, 1.0) * 3.0,
+            })
+        })
     }
 }
 
@@ -310,6 +375,9 @@ pub struct Layer {
     /// the size of its picture is known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending: Option<PendingPlace>,
+    /// The stroke and the glow of its source.
+    #[serde(default, skip_serializing_if = "Effects::is_default")]
+    pub effects: Effects,
 }
 
 fn is_zero(number: &u32) -> bool {
@@ -335,6 +403,7 @@ impl Layer {
             locked: false,
             shared: 0,
             pending: None,
+            effects: Effects::default(),
         }
     }
 
@@ -444,12 +513,13 @@ impl Collection {
     /// source say the same about it.
     pub(crate) fn fixed(mut self) -> Collection {
         self.current = self.current.min(self.scenes.len().saturating_sub(1));
-        let mut sources: HashMap<u32, (Kind, String, Value)> = HashMap::new();
+        let mut sources: HashMap<u32, (Kind, String, Value, Effects)> = HashMap::new();
         for layer in self.scenes.iter_mut().flat_map(|scene| &mut scene.layers).filter(|layer| layer.shared != 0) {
-            let first =
-                sources.entry(layer.shared).or_insert_with(|| (layer.kind, layer.name.clone(), layer.settings.clone()));
+            let first = sources
+                .entry(layer.shared)
+                .or_insert_with(|| (layer.kind, layer.name.clone(), layer.settings.clone(), layer.effects));
             if first.0 == layer.kind {
-                (layer.name, layer.settings) = (first.1.clone(), first.2.clone());
+                (layer.name, layer.settings, layer.effects) = (first.1.clone(), first.2.clone(), first.3);
             } else {
                 layer.shared = 0;
             }
@@ -615,6 +685,7 @@ mod tests {
         let scene = |layers| Scene { name: "Escena".into(), layers };
         let mut camera = layer(Kind::Camera, "Cámara", 3);
         camera.settings = json!({ "video_device_id": "una" });
+        camera.effects.glow = true;
         let collection = Collection {
             scenes: vec![
                 scene(vec![camera.clone()]),
@@ -626,10 +697,30 @@ mod tests {
         let fixed = Collection::parse(&serde_json::to_string(&collection).unwrap()).unwrap();
         let second = &fixed.scenes[1].layers;
         assert_eq!((second[0].name.as_str(), &second[0].settings), ("Cámara", &camera.settings));
+        assert_eq!(second[0].effects, camera.effects);
         // Not the same kind: it was not the same source.
         assert_eq!((second[1].shared, second[1].name.as_str()), (0, "Logo"));
         // A source of one layer is saved as before.
-        assert!(!serde_json::to_string(&layer(Kind::Image, "Logo", 0)).unwrap().contains("shared"));
+        let plain = serde_json::to_string(&layer(Kind::Image, "Logo", 0)).unwrap();
+        assert!(!plain.contains("shared") && !plain.contains("effects"));
+    }
+
+    #[test]
+    fn what_the_stroke_and_the_glow_ask_of_the_engine() {
+        let mut effects = Effects::default();
+        assert_eq!(effects.settings(), None);
+        effects.stroke = true;
+        effects.stroke_color = [0x11, 0x22, 0x33];
+        effects.stroke_size = 900.0;
+        let settings = effects.settings().unwrap();
+        assert_eq!(
+            (settings["stroke_color"].as_u64(), settings["stroke_size"].as_f64()),
+            (Some(0x33_22_11), Some(40.0))
+        );
+        assert_eq!((settings["stroke"].as_bool(), settings["glow"].as_bool()), (Some(true), Some(false)));
+        // A file with only some of them.
+        let read: Effects = serde_json::from_str(r#"{"glow": true}"#).unwrap();
+        assert_eq!(read, Effects { glow: true, ..Effects::default() });
     }
 
     #[test]

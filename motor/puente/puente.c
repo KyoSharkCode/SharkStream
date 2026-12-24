@@ -170,6 +170,9 @@ static int load_modules(const char *base_dir)
  * `detail` receives the code of obs_reset_video. */
 static bool make_vertical_canvas(uint32_t width, uint32_t height);
 void ss_spout_register(void);
+/* Our stroke and glow (brillo.c). */
+void ss_brillo_register(void);
+void ss_brillo_release(void);
 static void stop_previews(void);
 static void make_transitions(void);
 static void release_transitions(void);
@@ -226,6 +229,7 @@ int ss_engine_start(const char *locale, const char *config_dir, const char *base
 	blog(LOG_INFO, "[sharkstream] %d modules loaded", loaded);
 	/* The sources of SharkStream itself. */
 	ss_spout_register();
+	ss_brillo_register();
 	if (!has_input_type("monitor_capture"))
 		return SS_MODULES_FAILED;
 
@@ -1286,6 +1290,7 @@ void ss_engine_stop(void)
 	 * the time to finish before the engine is shut down. */
 	while (obs_wait_for_destroy_queue()) {
 	}
+	ss_brillo_release();
 	obs_shutdown();
 }
 

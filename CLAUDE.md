@@ -124,6 +124,13 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
 - Sitio pendiente (`src/pending.rs`, `Layer::pending`): el otro programa coloca según el tamaño de la
   imagen, que no se sabe hasta que la fuente se ve. Mientras, va un sitio aproximado; `Stage::settle`
   lo resuelve desde `App::logic` cuando el motor da el tamaño, y mover la fuente a mano lo anula.
+- Contorno y brillo (`motor/puente/brillo.c`, escrito desde cero; `Effects` en `src/scenes.rs`): un
+  filtro del motor que el puente pone en la fuente (`ss_source_brillo`) si alguno está encendido, y
+  quita si no. Son de la fuente, así que cambian en todas las escenas que la comparten. El contorno
+  sale de un mapa de distancias (*jump flooding*) y el brillo de desenfocar la forma reducida; se
+  calcula una vez por fotograma aunque la fuente esté en los dos lienzos. Los tamaños son para una
+  imagen de 1080 de alto. No puede dibujar fuera de la imagen de la fuente. Los sombreadores se
+  compilan al arrancar. Solo para los tipos con fondo transparente (`Kind::takes_effects`).
 - Tipos de capa: avatar por Spout2 (`sharkstream_spout2`, nuestra), pantalla
   (`monitor_capture`), ventana (`window_capture`), juego (`game_capture`), cámara
   (`dshow_input`), imagen (`image_source`) y web (`browser_source`). Las opciones de
@@ -192,7 +199,8 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
   (`winresource`, en `build.rs`) y en la ventana.
 - `SharkStream.exe --probar-motor` arranca el motor sin ventana, monta una escena con una
   fuente de cada tipo (sin guardar nada), comparte una entre dos escenas, exporta e importa,
-  prepara un desvanecido, graba tres segundos de cada lienzo (también en 2K y reducido a 1080p) y falla si el archivo no
+  prueba el contorno y el brillo mirando los colores de la vista previa (la imagen queda en la
+  descarga `SharkStream-prueba-del-motor`), prepara un desvanecido, graba tres segundos de cada lienzo (también en 2K y reducido a 1080p) y falla si el archivo no
   queda escrito o si el registro tiene algún error; lo ejecuta el
   flujo de GitHub (allí no hay GPU: graba con x264). Aquí (Linux) solo se puede comprobar
   con `cargo test` y `cargo check --target x86_64-pc-windows-gnu`.
@@ -298,6 +306,7 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
   idiomas y actualización.
 - 0.1.4: Twitch desde la aplicación: título, categoría y etiquetas, y la actividad del canal. Y el plugin para Stream Deck.
 - 0.1.5: importar y exportar escenas, la misma fuente en varias escenas y 2K para la grabación y el directo.
+- 0.1.6: contorno y brillo.
 - Mientras se trabaja en la siguiente, la versión lleva `-dev` (por ejemplo
   `0.1.3-dev`); la compilación no deja publicar una versión `-dev`.
 

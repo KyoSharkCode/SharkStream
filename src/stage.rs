@@ -13,7 +13,7 @@ use serde_json::Value;
 use sharkstream::i18n::{tr, trf};
 use sharkstream::import::joined;
 use sharkstream::log;
-use sharkstream::scenes::{free_name, Canvas, Collection, Kind, Layer, Placement, Scene, Transform};
+use sharkstream::scenes::{free_name, Canvas, Collection, Effects, Kind, Layer, Placement, Scene, Transform};
 
 use crate::engine::{Choice, Engine, LayerHandle, SceneHandle, SourceHandle};
 
@@ -524,6 +524,14 @@ impl Stage {
         }
     }
 
+    /// The stroke and the glow of a source, in every scene that shows it.
+    pub fn set_effects(&mut self, engine: &Engine, index: usize, effects: Effects) {
+        let Some(source) = self.source(index) else { return };
+        engine.set_effects(source, &effects);
+        self.for_each_sharing(self.collection.current, index, |layer| layer.effects = effects);
+        self.changed();
+    }
+
     /// The size of the picture of a source, if it has one yet.
     pub fn source_size(&self, engine: &Engine, index: usize) -> Option<(u32, u32)> {
         let size = engine.source_size(self.source(index)?);
@@ -586,6 +594,9 @@ fn make_source(
         Some(source) => engine.share_source(source),
         None => engine.create_source(layer.kind.engine_type(), &layer.name, &layer.settings),
     };
+    if let (Some(source), None) = (source, shared) {
+        engine.set_effects(source, &layer.effects);
+    }
     let Some(source) = source else {
         log::error(&format!("No se pudo crear la fuente «{}» ({:?})", layer.name, layer.kind));
         return BuiltSource { source: None, layers: [None, None] };

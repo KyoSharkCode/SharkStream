@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use sharkstream::i18n::{tr, trf};
 use sharkstream::log;
-use sharkstream::scenes::{Canvas, Placement, Transform};
+use sharkstream::scenes::{Canvas, Effects, Placement, Transform};
 use sharkstream::settings::Resolution;
 
 pub const FPS: u32 = 60;
@@ -384,6 +384,7 @@ mod bridge {
         pub fn ss_source_set_bool(source: *mut c_void, key: *const c_char, value: bool);
         pub fn ss_source_set_int(source: *mut c_void, key: *const c_char, value: i64);
         pub fn ss_source_press(source: *mut c_void, button: *const c_char) -> bool;
+        pub fn ss_source_brillo(source: *mut c_void, settings_json: *const c_char) -> bool;
         pub fn ss_source_settings(source: *mut c_void) -> *mut c_char;
         pub fn ss_free(memory: *mut c_void);
         pub fn ss_source_options(source: *mut c_void, setting: *const c_char, item: ItemFn, param: *mut c_void);
@@ -607,6 +608,16 @@ impl Engine {
         // SAFETY: a source of this engine.
         let source = unsafe { bridge::ss_source_share(source.0) };
         (!source.is_null()).then_some(SourceHandle(source))
+    }
+
+    /// The stroke and the glow around the picture of a source.
+    pub fn set_effects(&self, source: SourceHandle, effects: &Effects) {
+        let settings = effects.settings().map(|settings| text(&settings.to_string()));
+        let pointer = settings.as_ref().map_or(std::ptr::null(), |settings| settings.as_ptr());
+        // SAFETY: a source of this engine; the text lives during the call.
+        if !unsafe { bridge::ss_source_brillo(source.0, pointer) } {
+            log::error("No se pudo poner el contorno o el brillo de una fuente");
+        }
     }
 
     /// Gives the source back (its layers keep it while they are in a scene).
@@ -1083,6 +1094,8 @@ impl Engine {
     pub fn share_source(&self, _source: SourceHandle) -> Option<SourceHandle> {
         None
     }
+
+    pub fn set_effects(&self, _source: SourceHandle, _effects: &Effects) {}
 
     pub fn release_source(&self, _source: SourceHandle) {}
 

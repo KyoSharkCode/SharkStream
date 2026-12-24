@@ -10,7 +10,7 @@ use eframe::egui::{self, Align, Layout, Ui};
 use serde_json::Value;
 
 use sharkstream::i18n::{tr, trf};
-use sharkstream::scenes::{Canvas, Crop, Kind, Layer, Placement, Transform, BROWSER_HEIGHT, BROWSER_WIDTH};
+use sharkstream::scenes::{Canvas, Crop, Effects, Kind, Layer, Placement, Transform, BROWSER_HEIGHT, BROWSER_WIDTH};
 
 use super::{canvas_edit, panel_frame, small, Notice, SharkStreamApp};
 use crate::engine::{Choice, Engine};
@@ -116,6 +116,7 @@ enum Action {
     Press(usize, &'static str),
     ChooseImage(usize),
     Separate(usize),
+    Effects(usize, Effects),
     RefreshOptions,
 }
 
@@ -649,6 +650,10 @@ fn source_details(
         }
     }
 
+    if layer.kind.takes_effects() {
+        effects(ui, layer, index, actions);
+    }
+
     ui.add_space(10.0);
     ui.label(small(
         tr(
@@ -659,6 +664,61 @@ fn source_details(
     ));
     ui.add_space(4.0);
     placement(ui, layer, index, state, actions);
+}
+
+/// The stroke and the glow around the picture of a source.
+fn effects(ui: &mut Ui, layer: &Layer, index: usize, actions: &mut Vec<Action>) {
+    let mut effects = layer.effects;
+    ui.add_space(6.0);
+    widgets::switch(ui, tr("Contorno", "Stroke"), &mut effects.stroke);
+    if effects.stroke {
+        color_row(ui, &mut effects.stroke_color);
+        slider_row(ui, tr("Grosor", "Thickness"), &mut effects.stroke_size, 1.0..=Effects::LARGEST_STROKE, 1.0, " px");
+    }
+    widgets::switch(ui, tr("Brillo", "Glow"), &mut effects.glow);
+    if effects.glow {
+        color_row(ui, &mut effects.glow_color);
+        slider_row(ui, tr("Tamaño", "Size"), &mut effects.glow_size, 5.0..=Effects::LARGEST_GLOW, 5.0, " px");
+        let mut strength = effects.glow_strength * 100.0;
+        slider_row(ui, tr("Intensidad", "Intensity"), &mut strength, 5.0..=100.0, 5.0, " %");
+        effects.glow_strength = strength / 100.0;
+    }
+    if effects.stroke || effects.glow {
+        ui.label(small(
+            tr(
+                "Rodean la figura si su fondo es transparente, sin salirse de los bordes de su imagen.",
+                "They go around the figure if its background is transparent, within the edges of its picture.",
+            ),
+            theme::TEXTO_SECUNDARIO,
+        ));
+    }
+    if effects != layer.effects {
+        actions.push(Action::Effects(index, effects));
+    }
+}
+
+/// The name of a row, as wide as the others so what follows lines up.
+fn row_name(ui: &mut Ui, name: &str) {
+    ui.allocate_ui_with_layout(egui::vec2(78.0, 22.0), Layout::left_to_right(Align::Center), |ui| {
+        ui.set_min_width(78.0);
+        ui.label(widgets::caption_text(name));
+    });
+}
+
+fn color_row(ui: &mut Ui, color: &mut [u8; 3]) {
+    ui.horizontal(|ui| {
+        row_name(ui, tr("Color", "Colour"));
+        ui.color_edit_button_srgb(color);
+    });
+}
+
+fn slider_row(ui: &mut Ui, name: &str, value: &mut f32, range: std::ops::RangeInclusive<f32>, step: f32, unit: &str) {
+    ui.horizontal(|ui| {
+        row_name(ui, name);
+        let length = (ui.available_width() - 56.0).max(60.0);
+        widgets::slider(ui, value, range, step, length, widgets::Direction::Across);
+        ui.label(small(format!("{value:.0}{unit}"), theme::TEXTO));
+    });
 }
 
 /// The address and size of a web page. They reach the engine when the text is
@@ -949,6 +1009,7 @@ fn apply(engine: &Engine, stage: &mut Stage, state: &mut PanelState, action: Act
                 stage.set_text(engine, index, "file", &file);
             }
         }
+        Action::Effects(index, effects) => stage.set_effects(engine, index, effects),
         Action::Separate(index) => stage.separate(engine, index)?,
         Action::RefreshOptions => state.options.clear(),
     }

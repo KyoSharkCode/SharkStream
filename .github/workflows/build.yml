@@ -221,6 +221,15 @@ jobs:
           if (Test-Path "$env:SHARKSTREAM_DATOS\registro.txt") { Get-Content "$env:SHARKSTREAM_DATOS\registro.txt" }
           if ($proceso.ExitCode -ne 0) { throw "La prueba del motor terminó con el código $($proceso.ExitCode)" }
 
+      # What the engine drew, to look at it.
+      - name: Subir la imagen de la prueba
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: SharkStream-prueba-del-motor
+          path: ${{ runner.temp }}/datos/prueba-de-imagen.bmp
+          if-no-files-found: ignore
+
       - name: Subir la aplicación
         id: ejecutable
         uses: actions/upload-artifact@v4

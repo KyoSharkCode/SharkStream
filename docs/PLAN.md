@@ -39,6 +39,10 @@ streaming) y exportarlas; la misma fuente en varias escenas; y 1080p o 2K, por s
 para la grabación y para el directo. El directo en 2K queda a prueba: Twitch lo ofrece con
 su emisión mejorada, que está por hacer.
 
+## La 0.1.6
+
+Contorno y brillo propios para las fuentes con fondo transparente (avatar, imagen y web).
+
 ## Más adelante
 
 Sin orden cerrado: filtros para las fuentes, textos y videos como fuente, el sonido de una
