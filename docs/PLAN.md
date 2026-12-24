@@ -25,7 +25,7 @@ una):
 | Fase 1 · Casa en orden | Documentos, web, instalador, publicación y carpeta de datos, como el resto de la familia |
 | Fase 2 · Interfaz | El tema de la familia, los iconos comunes y «Acerca de» |
 | Fase 3 · Idiomas | Elegir español o inglés en la aplicación y en la web |
-| Actualización | Que la aplicación busque e instale sus versiones nuevas |
+| Actualización | Que la aplicación avise de sus versiones nuevas y se instalen con un clic |
 
 ## Más adelante
 

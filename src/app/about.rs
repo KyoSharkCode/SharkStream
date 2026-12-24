@@ -39,8 +39,8 @@ pub fn section(ui: &mut Ui) {
         paragraph(
             ui,
             tr(
-                "No recoge datos ni pasa por ningún servidor nuestro: habla con Twitch directamente desde tu equipo.",
-                "It collects no data and goes through no server of ours: it talks to Twitch directly from your computer.",
+                "No recoge datos ni pasa por ningún servidor nuestro: habla con Twitch directamente desde tu equipo, y con GitHub para saber si hay una versión nueva.",
+                "It collects no data and goes through no server of ours: it talks to Twitch directly from your computer, and to GitHub to know if there is a new version.",
             ),
         );
         ui.add_space(4.0);

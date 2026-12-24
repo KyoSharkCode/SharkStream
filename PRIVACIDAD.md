@@ -4,7 +4,7 @@
 
 **En resumen:** SharkStream no recoge datos tuyos. No tiene publicidad, estadísticas de uso
 ni telemetría, y no pasa por ningún servidor nuestro: habla directamente con Twitch desde tu
-equipo. Lo que grabas se guarda en tu equipo.
+equipo, y con GitHub para saber si hay una versión nueva. Lo que grabas se guarda en tu equipo.
 
 ## Lo que SharkStream no hace
 
@@ -31,12 +31,17 @@ SharkStream solo se conecta en estos casos:
 3. **Al usar una fuente web.** Cada página que añades como fuente se carga desde su sitio,
    como en un navegador, y puede guardar sus propias cookies en la carpeta de datos de
    SharkStream.
-4. **Al abrir enlaces.** Si pulsas un enlace, se abre en tu navegador.
+4. **Para buscar versiones nuevas.** Al abrirse, pregunta a GitHub (`api.github.com`) cuál es
+   la última versión publicada y, si hay una nueva, te avisa. Si pulsas «Actualizar», descarga
+   su instalador de GitHub (`github.com`), comprueba su huella SHA-256 y lo instala. Sin tu
+   clic no descarga nada.
+5. **Al abrir enlaces.** Si pulsas un enlace, se abre en tu navegador.
 
 En esas conexiones, cada sitio recibe lo que recibe cualquier página web que visitas: tu
-dirección IP y datos técnicos de la petición. Lo que hagan con esos datos se rige por sus
+dirección IP y datos técnicos de la petición (entre ellos, la versión de SharkStream que usas). Lo que hagan con esos datos se rige por sus
 propias políticas de privacidad. La de Twitch:
-<https://www.twitch.tv/p/legal/privacy-notice/>
+<https://www.twitch.tv/p/legal/privacy-notice/>. La de GitHub:
+<https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement>
 
 ## Lo que se guarda en tu equipo
 

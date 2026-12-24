@@ -178,7 +178,7 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
 - La ventana está en `src/app/`: `mod.rs` (la distribución, las vistas previas, la
   grabación y las barras), `live.rs` (directo y cuenta), `mixer.rs` (mezclador),
   `scenes_panel.rs` (escenas y fuentes a la izquierda, la fuente elegida a la derecha),
-  `settings_page.rs` (Ajustes) y `about.rs` («Acerca de», al final de los Ajustes; sin
+  `settings_page.rs` (Ajustes), `updates.rs` (el aviso de versión nueva) y `about.rs` («Acerca de», al final de los Ajustes; sin
   Ko-fi, que en la familia solo va en SharkTools y en las webs). Lo que sigue pasando con la ventana minimizada (el directo,
   la grabación, el cierre, la cuenta) va en `App::logic`, no en `App::ui`: minimizada, eframe
   solo llama a la primera, y las vistas previas no se leen. Los ajustes ocupan el sitio de las vistas previas, que
@@ -189,6 +189,15 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
   (`ss_keep_awake`, siempre desde el hilo de la ventana).
 - El registro (`src/log.rs`) deja los enlaces web solo con su sitio: los de los overlays
   llevan la clave de su dueña. El de la sesión anterior queda en `registro-anterior.txt`.
+- Actualización (`src/update.rs` y `src/app/updates.rs`), como en SharkDown: al abrirse
+  pregunta a GitHub por la última versión y avisa bajo la cabecera. Con «Actualizar» baja el
+  instalador a `actualizacion\` (en la carpeta de datos), comprueba el SHA-256 que da GitHub
+  (`digest`), cierra la ventana y `main` lo abre cuando el motor ya ha parado. Nunca durante una
+  grabación o un directo: el botón no está disponible, un directo detiene la descarga y una
+  grabación hace esperar a la instalación. El instalador recibe `/ABRIR=1` para volver a abrirla
+  (SharkTools también instala en silencio, pero sin eso). La copia portable solo avisa y lleva a
+  la web. Una `-dev` se actualiza a su versión final. `SHARKSTREAM_SERVIDOR` apunta a otro
+  servidor que responda como GitHub, para probarlo.
 - Pasos de la etapa 3 que faltan: mezclador con más
   sonidos, pistas 1–6 y VOD de Twitch; información del directo y actividad (EventSub,
   hará falta pedir más permisos a Twitch). En la ventana ya tienen su sitio, con un

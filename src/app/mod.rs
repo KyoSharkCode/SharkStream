@@ -16,6 +16,7 @@
 //! - `mixer.rs`: the mixer.
 //! - `scenes_panel.rs`: the scenes and sources (left) and the chosen source (right).
 //! - `settings_page.rs`: the settings, shown in the place of the previews.
+//! - `updates.rs`: the notice of a new version and the update.
 
 mod about;
 mod canvas_edit;
@@ -24,8 +25,11 @@ mod menus;
 mod mixer;
 mod scenes_panel;
 mod settings_page;
+mod updates;
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, pos2, vec2, Align, Color32, Layout, Rect, RichText, Stroke, StrokeKind, Ui};
@@ -45,8 +49,15 @@ use crate::widgets::{self, ButtonKind};
 use live::{Account, Live};
 use scenes_panel::PanelState;
 use settings_page::Lists;
+use updates::Updates;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The download page.
+pub const WEB: &str = "https://kyosharkcode.github.io/SharkStream/";
+
+/// The installer of a new version, for `main` to start once the window has
+/// closed and the engine has stopped.
+pub type AfterClosing = Rc<RefCell<Option<PathBuf>>>;
 
 fn small(text: impl Into<String>, color: Color32) -> RichText {
     RichText::new(text).font(theme::body(theme::TAM_TEXTO_PEQUENO)).color(color)
@@ -153,10 +164,12 @@ pub struct SharkStreamApp {
     transform_clipboard: Option<(Placement, Transform)>,
     /// The transition the engine has; Settings changes it once the mouse lets go.
     transition_in_engine: sharkstream::settings::Transition,
+    updates: Updates,
+    after_closing: AfterClosing,
 }
 
 impl SharkStreamApp {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, after_closing: AfterClosing) -> Self {
         theme::install(&cc.egui_ctx);
 
         let settings = Settings::load();
@@ -212,6 +225,8 @@ impl SharkStreamApp {
             menu: None,
             transform_clipboard: None,
             transition_in_engine,
+            updates: Updates::start(&cc.egui_ctx),
+            after_closing,
         }
     }
 
@@ -721,7 +736,7 @@ fn show_in_folder(file: &Path) {
 }
 
 /// Opens a web page in the browser of the system.
-fn open_page(url: &str) {
+pub fn open_page(url: &str) {
     // Only web pages: the address comes from outside (Twitch).
     if !url.starts_with("https://") {
         log::warning("Dirección de página no válida: no se abre");
@@ -785,6 +800,7 @@ impl eframe::App for SharkStreamApp {
         self.follow_account();
         self.follow_recording();
         self.follow_stream();
+        self.follow_update(ctx);
         self.guard_close(ctx);
         self.update_levels();
         if let Ok(engine) = &self.engine {
@@ -813,6 +829,7 @@ impl eframe::App for SharkStreamApp {
             .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(18, 10)))
             .show_separator_line(true)
             .show(ui, |ui| self.header(ui));
+        self.update_notice(ui);
         egui::Panel::bottom("pie")
             .exact_size(62.0)
             .frame(egui::Frame::NONE.fill(theme::PANEL).inner_margin(egui::Margin::symmetric(18, 8)))
