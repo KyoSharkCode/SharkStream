@@ -60,6 +60,18 @@ propias políticas de privacidad. La de Twitch:
   su parte privada. Solo salen de tu equipo si tú los compartes.
 - **Los datos de las páginas** de tus fuentes web (sus cookies y su caché).
 
+## El control desde Stream Deck
+
+Está apagado hasta que lo activas en Ajustes. Con él, el plugin de Stream Deck habla con
+SharkStream dentro de tu equipo, sin salir a internet: le pide lo que pulsas y recibe los
+nombres de tus escenas y fuentes, el estado del directo, de la grabación y del sonido, y el
+título, la categoría y las etiquetas de tu canal. Nunca recibe la clave de transmisión ni tu
+sesión de Twitch. Se reconocen con una clave que cambia cada vez y que está en la carpeta de
+datos mientras SharkStream está abierta. Lo que eliges para cada botón lo guarda la aplicación
+Stream Deck.
+
+## Borrar tus datos
+
 Las versiones anteriores a la 0.1.3 usaban la carpeta `%APPDATA%\SharkStream`. La primera vez
 que se abre, la 0.1.3 copia todo a la carpeta nueva y deja la antigua como estaba, por si
 hiciera falta: cuando veas que todo está en su sitio, puedes borrarla.

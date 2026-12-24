@@ -57,6 +57,8 @@ pub struct Settings {
     pub record_vertical: bool,
     /// How the scenes change.
     pub transition: Transition,
+    /// Whether the plugin of the Stream Deck can control SharkStream.
+    pub stream_deck: bool,
 }
 
 /// How a scene gives way to the next one.
@@ -116,6 +118,7 @@ impl Default for Settings {
             microphone_muted: false,
             record_vertical: false,
             transition: Transition::default(),
+            stream_deck: false,
         }
     }
 }

@@ -1,0 +1,102 @@
+/* The settings of a key, inside the window of the Stream Deck application. */
+[hidden] {
+	display: none !important;
+}
+
+body {
+	margin: 0;
+	padding: 12px 16px;
+	background: #2d2d2d;
+	color: #e6e8ee;
+	font: 13px/1.45 "Segoe UI", system-ui, sans-serif;
+}
+
+label {
+	display: block;
+	margin: 12px 0 4px;
+	color: #c3c8d3;
+}
+
+section > :first-child {
+	margin-top: 0;
+}
+
+select,
+textarea,
+input[type="text"],
+button {
+	box-sizing: border-box;
+	width: 100%;
+	min-height: 30px;
+	padding: 5px 8px;
+	border: 1px solid #4a4f5c;
+	border-radius: 6px;
+	background: #1b1e26;
+	color: inherit;
+	font: inherit;
+}
+
+textarea {
+	display: block;
+	resize: vertical;
+}
+
+:focus-visible {
+	outline: 2px solid #4fc3d1;
+	outline-offset: 1px;
+}
+
+button {
+	cursor: pointer;
+}
+
+button:hover:enabled {
+	border-color: #4fc3d1;
+}
+
+button:disabled {
+	opacity: 0.4;
+	cursor: default;
+}
+
+.fila {
+	display: flex;
+	gap: 8px;
+}
+
+.fila input {
+	flex: 1;
+	min-width: 0;
+}
+
+.fila button {
+	width: auto;
+}
+
+.casilla {
+	display: flex;
+	gap: 8px;
+	align-items: center;
+	color: inherit;
+}
+
+.casilla input {
+	accent-color: #4fc3d1;
+	width: 16px;
+	height: 16px;
+	margin: 0;
+}
+
+.nota {
+	margin: 6px 0 0;
+	color: #a7afc0;
+	font-size: 12px;
+}
+
+.aviso {
+	margin: 0 0 14px;
+	padding: 8px 10px;
+	border: 1px solid #e0b440;
+	border-radius: 6px;
+	color: #f0d48a;
+}

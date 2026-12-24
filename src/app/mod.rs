@@ -16,6 +16,7 @@
 //! - `canvas_edit.rs`: choosing, moving and resizing sources on the previews.
 //! - `menus.rs`: the floating menus (adding a source, quick transformations).
 //! - `mixer.rs`: the mixer.
+//! - `remote.rs`: the control from the Stream Deck.
 //! - `scenes_panel.rs`: the scenes and sources (left) and the chosen source (right).
 //! - `settings_page.rs`: the settings, shown in the place of the previews.
 //! - `updates.rs`: the notice of a new version and the update.
@@ -26,6 +27,7 @@ mod canvas_edit;
 mod live;
 mod menus;
 mod mixer;
+mod remote;
 mod scenes_panel;
 mod settings_page;
 mod stream_info;
@@ -52,6 +54,7 @@ use crate::widgets::{self, ButtonKind};
 
 use activity_panel::ActivityList;
 use live::{Account, Live};
+use remote::Remote;
 use scenes_panel::PanelState;
 use settings_page::Lists;
 use stream_info::StreamInfo;
@@ -176,6 +179,7 @@ pub struct SharkStreamApp {
     transform_clipboard: Option<(Placement, Transform)>,
     /// The transition the engine has; Settings changes it once the mouse lets go.
     transition_in_engine: sharkstream::settings::Transition,
+    remote: Remote,
     updates: Updates,
     after_closing: AfterClosing,
 }
@@ -241,6 +245,7 @@ impl SharkStreamApp {
             menu: None,
             transform_clipboard: None,
             transition_in_engine,
+            remote: Remote::default(),
             updates: Updates::start(&cc.egui_ctx),
             after_closing,
         }
@@ -741,13 +746,22 @@ pub fn open_page(url: &str) {
         log::warning("Dirección de página no válida: no se abre");
         return;
     }
+    if !system_open(url.as_ref()) {
+        log::warning("No se pudo abrir el navegador");
+    }
+}
+
+/// Opens a file or a page with the program the system uses for it. `false` if it
+/// could not.
+fn system_open(target: &std::ffi::OsStr) -> bool {
     #[cfg(windows)]
-    let opened = {
+    {
+        use std::os::windows::ffi::OsStrExt;
         use windows_sys::Win32::UI::Shell::ShellExecuteW;
         use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
-        let wide = |text: &str| text.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
-        let (operation, address) = (wide("open"), wide(url));
+        let wide = |text: &std::ffi::OsStr| text.encode_wide().chain(std::iter::once(0)).collect::<Vec<u16>>();
+        let (operation, address) = (wide("open".as_ref()), wide(target));
         // SAFETY: the texts end in zero and live during the call. Windows opens
         // the address with the default browser (Explorer would take the `?` and
         // `&` of the address for a folder).
@@ -763,12 +777,9 @@ pub fn open_page(url: &str) {
         };
         // Above 32 is success.
         result as usize > 32
-    };
-    #[cfg(not(windows))]
-    let opened = std::process::Command::new("xdg-open").arg(url).spawn().is_ok();
-    if !opened {
-        log::warning("No se pudo abrir el navegador");
     }
+    #[cfg(not(windows))]
+    std::process::Command::new("xdg-open").arg(target).spawn().is_ok()
 }
 
 /// Opens the log with the program the system uses for text files.
@@ -800,6 +811,7 @@ impl eframe::App for SharkStreamApp {
         self.follow_channel();
         self.follow_recording();
         self.follow_stream();
+        self.follow_remote(ctx);
         self.follow_update(ctx);
         self.guard_close(ctx);
         self.update_levels();

@@ -179,7 +179,7 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
   instala si falta.
 - La ventana está en `src/app/`: `mod.rs` (la distribución, las vistas previas, la
   grabación y las barras), `live.rs` (directo y cuenta), `stream_info.rs` (título, categoría y
-  etiquetas), `activity_panel.rs` (la actividad), `mixer.rs` (mezclador),
+  etiquetas), `activity_panel.rs` (la actividad), `remote.rs` (el Stream Deck), `mixer.rs` (mezclador),
   `scenes_panel.rs` (escenas y fuentes a la izquierda, la fuente elegida a la derecha),
   `settings_page.rs` (Ajustes), `updates.rs` (el aviso de versión nueva) y `about.rs` («Acerca de», al final de los Ajustes; sin
   Ko-fi, que en la familia solo va en SharkTools y en las webs). Lo que sigue pasando con la ventana minimizada (el directo,
@@ -201,6 +201,23 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
   (SharkTools también instala en silencio, pero sin eso). La copia portable solo avisa y lleva a
   la web. Una `-dev` se actualiza a su versión final. `SHARKSTREAM_SERVIDOR` apunta a otro
   servidor que responda como GitHub, para probarlo.
+- Stream Deck: la aplicación escucha (`src/control.rs`, apagado hasta que se activa en Ajustes) en
+  un WebSocket de `127.0.0.1` con puerto y clave nuevos cada vez, que deja en `control.json`
+  (carpeta de datos). Rechaza lo que traiga `Origin` (las páginas web) y lo que no dé la clave.
+  Manda el estado entero cuando cambia, sin nada de la sesión de Twitch, y contesta a cada orden.
+  `src/app/remote.rs` hace lo que piden por los mismos caminos que los botones de la ventana. El
+  directo y la información del canal se contestan cuando Twitch responde. Si cambian los mensajes,
+  sube `PROTOCOL` en los dos lados.
+- Plugin de Stream Deck (`streamdeck/com.kyosumivt.sharkstream.sdPlugin`): JavaScript para el
+  Node 24 de la propia aplicación Stream Deck (7.1), sin bibliotecas. `bin/teclas.mjs` decide qué
+  muestra y qué pide cada tecla; `bin/sharkstream.mjs` es la conexión; `bin/plugin.mjs` las une.
+  Sus UUID no cambian nunca. Al cambiarlo hay que subir su `Version` en `manifest.json`: la
+  aplicación la compara con la que está conectada y ofrece actualizarlo. Las imágenes salen de
+  `streamdeck/herramientas/imagenes.mjs`. Pruebas: `node --test "streamdeck/pruebas/*.test.mjs"`
+  (con un Stream Deck y un SharkStream de mentira). La compilación lo empaqueta con la
+  herramienta oficial y lo pone en `streamdeck\SharkStream.streamDeckPlugin`, que abre el botón
+  «Instalar el plugin». El nombre «Stream Deck» sí aparece en la interfaz: es el aparato con el
+  que se conecta. Sin probar con un Stream Deck de verdad.
 - Pasos de la etapa 3 que faltan: mezclador con más sonidos, pistas 1–6 y VOD de Twitch.
 - Carpeta de datos: `%APPDATA%\KyoSumiVT\SharkStream` (`src/paths.rs`). `prepare_data_dir` la
   elige al arrancar, antes del registro y con una sola copia abierta: la primera vez copia la
@@ -257,7 +274,7 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
   recorte por lienzo y por escena (Alt + arrastrar una esquina) y cajas de hasta 10 lienzos.
   Lleva también la puesta al día con la familia SharkTools: carpeta de datos, aspecto,
   idiomas y actualización.
-- 0.1.4: Twitch desde la aplicación: título, categoría y etiquetas, y la actividad del canal.
+- 0.1.4: Twitch desde la aplicación: título, categoría y etiquetas, y la actividad del canal. Y el plugin para Stream Deck.
 - Mientras se trabaja en la siguiente, la versión lleva `-dev` (por ejemplo
   `0.1.3-dev`); la compilación no deja publicar una versión `-dev`.
 

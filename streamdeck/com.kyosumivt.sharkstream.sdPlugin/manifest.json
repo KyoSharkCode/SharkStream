@@ -1,0 +1,172 @@
+{
+	"$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
+	"UUID": "com.kyosumivt.sharkstream",
+	"Name": "SharkStream",
+	"Version": "1.0.0.0",
+	"Author": "KyoSumiVT",
+	"Description": "Control SharkStream from your Stream Deck: scenes, stream, recording, sound, sources and the information of your Twitch channel.",
+	"URL": "https://github.com/KyoSharkCode/SharkStream",
+	"SupportURL": "https://github.com/KyoSharkCode/SharkStream/issues",
+	"Category": "SharkStream",
+	"CategoryIcon": "imgs/lista/sharkstream",
+	"Icon": "imgs/plugin",
+	"CodePath": "bin/plugin.mjs",
+	"PropertyInspectorPath": "ui/boton.html",
+	"DefaultWindowSize": [
+		460,
+		640
+	],
+	"SDKVersion": 3,
+	"Nodejs": {
+		"Version": "24"
+	},
+	"Software": {
+		"MinimumVersion": "7.1"
+	},
+	"OS": [
+		{
+			"Platform": "windows",
+			"MinimumVersion": "10"
+		}
+	],
+	"Actions": [
+		{
+			"UUID": "com.kyosumivt.sharkstream.scene",
+			"Name": "Scene",
+			"Tooltip": "Changes to a scene. It lights up while that scene is shown.",
+			"Icon": "imgs/lista/escena",
+			"Controllers": [
+				"Keypad"
+			],
+			"States": [
+				{
+					"Image": "imgs/teclas/escena",
+					"TitleAlignment": "bottom",
+					"FontSize": 11,
+					"FontStyle": "Bold"
+				}
+			]
+		},
+		{
+			"UUID": "com.kyosumivt.sharkstream.stream",
+			"Name": "Stream",
+			"Tooltip": "Goes live and ends the stream, with its time on the key.",
+			"Icon": "imgs/lista/directo",
+			"Controllers": [
+				"Keypad"
+			],
+			"DisableAutomaticStates": true,
+			"States": [
+				{
+					"Name": "End",
+					"Image": "imgs/teclas/directo",
+					"TitleAlignment": "bottom",
+					"FontSize": 11,
+					"FontStyle": "Bold"
+				},
+				{
+					"Name": "Go live",
+					"Image": "imgs/teclas/directo-activo",
+					"TitleAlignment": "bottom",
+					"FontSize": 11,
+					"FontStyle": "Bold"
+				}
+			]
+		},
+		{
+			"UUID": "com.kyosumivt.sharkstream.record",
+			"Name": "Recording",
+			"Tooltip": "Starts and ends the recording, with its time on the key.",
+			"Icon": "imgs/lista/grabar",
+			"Controllers": [
+				"Keypad"
+			],
+			"DisableAutomaticStates": true,
+			"States": [
+				{
+					"Name": "End",
+					"Image": "imgs/teclas/grabar",
+					"TitleAlignment": "bottom",
+					"FontSize": 11,
+					"FontStyle": "Bold"
+				},
+				{
+					"Name": "Record",
+					"Image": "imgs/teclas/grabar-activo",
+					"TitleAlignment": "bottom",
+					"FontSize": 11,
+					"FontStyle": "Bold"
+				}
+			]
+		},
+		{
+			"UUID": "com.kyosumivt.sharkstream.mute",
+			"Name": "Mute",
+			"Tooltip": "Mutes the microphone or the computer sound. Red while it is muted.",
+			"Icon": "imgs/lista/micro",
+			"Controllers": [
+				"Keypad"
+			],
+			"DisableAutomaticStates": true,
+			"States": [
+				{
+					"Name": "Unmute",
+					"Image": "imgs/teclas/micro",
+					"TitleAlignment": "bottom",
+					"FontSize": 11,
+					"FontStyle": "Bold"
+				},
+				{
+					"Name": "Mute",
+					"Image": "imgs/teclas/micro-silencio",
+					"TitleAlignment": "bottom",
+					"FontSize": 11,
+					"FontStyle": "Bold"
+				}
+			]
+		},
+		{
+			"UUID": "com.kyosumivt.sharkstream.source",
+			"Name": "Show or hide a source",
+			"Tooltip": "Shows or hides a source of the scene on screen.",
+			"Icon": "imgs/lista/fuente",
+			"Controllers": [
+				"Keypad"
+			],
+			"DisableAutomaticStates": true,
+			"States": [
+				{
+					"Name": "Hide",
+					"Image": "imgs/teclas/fuente-oculta",
+					"TitleAlignment": "bottom",
+					"FontSize": 11,
+					"FontStyle": "Bold"
+				},
+				{
+					"Name": "Show",
+					"Image": "imgs/teclas/fuente",
+					"TitleAlignment": "bottom",
+					"FontSize": 11,
+					"FontStyle": "Bold"
+				}
+			]
+		},
+		{
+			"UUID": "com.kyosumivt.sharkstream.channel",
+			"Name": "Stream information",
+			"Tooltip": "Changes the title, the category and the tags of your Twitch channel at once.",
+			"Icon": "imgs/lista/informacion",
+			"Controllers": [
+				"Keypad"
+			],
+			"States": [
+				{
+					"Image": "imgs/teclas/informacion",
+					"TitleAlignment": "bottom",
+					"FontSize": 11,
+					"FontStyle": "Bold"
+				}
+			]
+		}
+	]
+}

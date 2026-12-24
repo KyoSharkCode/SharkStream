@@ -41,6 +41,18 @@ impl SharkStreamApp {
         });
     }
 
+    /// Mutes a sound or gives it back, and remembers it for the next time.
+    pub(super) fn set_muted(&mut self, sound: Sound, muted: bool) {
+        let Ok(engine) = &self.engine else { return };
+        log::info(&format!("{sound:?}: {}", if muted { "silenciado" } else { "activado" }));
+        engine.set_muted(sound, muted);
+        match sound {
+            Sound::Desktop => self.settings.desktop_muted = muted,
+            Sound::Microphone => self.settings.microphone_muted = muted,
+        }
+        self.settings.save();
+    }
+
     fn strip(&mut self, ui: &mut Ui, sound: Sound, levels: [f32; 2], meter_height: f32) {
         let Ok(engine) = &self.engine else { return };
         let muted = engine.is_muted(sound);
@@ -84,19 +96,14 @@ impl SharkStreamApp {
                         (tr("Silenciar", "Mute"), ButtonKind::Plain)
                     };
                     if widgets::button(ui, text, kind, true).clicked() {
-                        log::info(&format!("{sound:?}: {}", if muted { "activado" } else { "silenciado" }));
-                        engine.set_muted(sound, !muted);
                         toggled = true;
                     }
                 });
             });
         if toggled {
-            match sound {
-                Sound::Desktop => self.settings.desktop_muted = !muted,
-                Sound::Microphone => self.settings.microphone_muted = !muted,
-            }
-            self.settings.save();
+            self.set_muted(sound, !muted);
         }
+        let Ok(engine) = &self.engine else { return };
         if changed {
             let db = match sound {
                 Sound::Desktop => self.settings.desktop_volume,

@@ -29,7 +29,8 @@ Una versión grande, hecha por partes (un *pull request* cada una):
 ## La 0.1.4
 
 Twitch desde la aplicación: el título, la categoría y las etiquetas del directo, y la
-actividad del canal (seguidores, suscripciones, bits, raids y canjes).
+actividad del canal (seguidores, suscripciones, bits, raids y canjes). Y el plugin para
+Stream Deck: escenas, directo, grabación, sonido, fuentes e información del directo.
 
 ## Más adelante
 

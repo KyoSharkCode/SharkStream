@@ -24,6 +24,8 @@ escrita en Rust (la ventana es nativa, sin navegador embebido). Está en acceso 
   Cambias el título, la categoría y las etiquetas desde la app, y ves al momento tus
   seguidores, suscripciones, bits, raids y canjes. La sesión se guarda cifrada con tu cuenta
   de Windows.
+- **Plugin para Stream Deck.** Escenas, directo, grabación, sonido, fuentes y la información
+  del directo desde sus botones, que muestran lo que pasa en la app. Se instala desde Ajustes.
 - **Graba y transmite con la tarjeta gráfica** (NVENC, AMF o QuickSync) o, si no hay, con el
   procesador. Las grabaciones son MP4 que siguen siendo legibles si el equipo se apaga a
   mitad, y van a la carpeta `SharkStream` de tus videos.
@@ -78,7 +80,8 @@ Todos los detalles, en la [política de privacidad](PRIVACIDAD.md).
 
 SharkStream tiene dos partes: la aplicación (`src/`, en Rust con egui), que es nuestra, y el
 motor (`motor/obs-studio`), un submódulo que se usa sin modificar. Hablan a través de un
-puente pequeño en C, `motor/puente/`.
+puente pequeño en C, `motor/puente/`. El plugin de Stream Deck está en `streamdeck/` (JavaScript,
+sin bibliotecas) y habla con la aplicación dentro del propio equipo.
 
 ```bash
 git clone --recurse-submodules --shallow-submodules https://github.com/KyoSharkCode/SharkStream
@@ -86,6 +89,10 @@ git clone --recurse-submodules --shallow-submodules https://github.com/KyoSharkC
 
 ```bash
 cargo test
+```
+
+```bash
+node --test "streamdeck/pruebas/*.test.mjs"
 ```
 
 La aplicación solo se compila en Windows, con el motor ya compilado: `cargo build --release`.

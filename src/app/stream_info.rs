@@ -96,11 +96,15 @@ impl StreamInfo {
         }
     }
 
-    pub(super) fn on_saved(&mut self, result: Result<Channel, String>) {
+    /// `from_outside`: it was not asked with the button of the panel.
+    pub(super) fn on_saved(&mut self, result: Result<Channel, String>, from_outside: bool) {
         self.saving = false;
         match result {
             Ok(channel) => {
-                self.draft = Draft::of(&channel);
+                // What is being written in the panel meanwhile is not lost.
+                if !from_outside || !self.changed() {
+                    self.draft = Draft::of(&channel);
+                }
                 self.known = Some(channel);
                 self.error = None;
                 self.saved = Some(Instant::now());
@@ -115,6 +119,11 @@ impl StreamInfo {
             self.search.found = Some(found);
             self.search.highlighted = 0;
         }
+    }
+
+    /// What Twitch has, once it is read.
+    pub(super) fn known(&self) -> Option<&Channel> {
+        self.known.as_ref()
     }
 
     fn changed(&self) -> bool {
@@ -255,10 +264,19 @@ impl SharkStreamApp {
             }
         });
         if let Some(channel) = save {
-            info.saving = true;
-            info.error = None;
-            self.twitch.save_channel(channel);
+            let _ = self.save_information(channel);
         }
+    }
+
+    /// Changes the information on Twitch. The answer arrives in `on_saved`.
+    pub(super) fn save_information(&mut self, channel: Channel) -> Result<(), String> {
+        if self.info.saving {
+            return Err(tr("Todavía se está guardando otro cambio.", "Another change is still being saved.").into());
+        }
+        self.info.saving = true;
+        self.info.error = None;
+        self.twitch.save_channel(channel);
+        Ok(())
     }
 }
 
@@ -421,11 +439,23 @@ mod tests {
         info.draft.title = "Mío".into();
         info.on_loaded(Ok(channel("Dos")));
         assert_eq!(info.draft.title, "Mío");
-        info.on_saved(Ok(channel("Mío")));
+        info.on_saved(Ok(channel("Mío")), false);
         assert!(!info.changed());
         // What Twitch says of the change just made is not read again.
         info.on_changed_elsewhere();
         assert!(info.reload.is_none());
+    }
+
+    #[test]
+    fn a_change_from_outside_does_not_lose_what_is_being_written() {
+        let mut info = StreamInfo::default();
+        info.on_loaded(Ok(channel("Uno")));
+        info.on_saved(Ok(channel("Dos")), true);
+        assert_eq!(info.draft.title, "Dos");
+        info.draft.title = "Mío".into();
+        info.on_saved(Ok(channel("Tres")), true);
+        assert_eq!(info.draft.title, "Mío");
+        assert!(info.changed());
     }
 
     #[test]

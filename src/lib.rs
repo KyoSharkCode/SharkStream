@@ -1,7 +1,9 @@
 //! SharkStream: live streaming and recording. This crate holds what neither
 //! draws nor touches the engine: texts, folders, settings, the log, the Twitch
-//! account and the updates. The interface and the engine live in the executable.
+//! account, the control from the Stream Deck and the updates. The interface and
+//! the engine live in the executable.
 
+pub mod control;
 pub mod i18n;
 pub mod log;
 pub mod paths;

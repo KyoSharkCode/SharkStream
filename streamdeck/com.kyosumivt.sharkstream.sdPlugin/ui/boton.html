@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="es">
+	<head>
+		<meta charset="utf-8" />
+		<title>SharkStream</title>
+		<link rel="stylesheet" href="boton.css" />
+		<script type="module" src="boton.mjs"></script>
+	</head>
+	<body>
+		<p id="estado" class="aviso" hidden></p>
+
+		<section data-kind="scene" hidden>
+			<label for="scene" data-text="scene"></label>
+			<select id="scene" data-setting="scene"></select>
+		</section>
+
+		<section data-kind="stream" hidden>
+			<label class="casilla">
+				<input type="checkbox" id="hold" data-setting="hold" checked />
+				<span data-text="hold"></span>
+			</label>
+			<p class="nota" data-text="holdNote"></p>
+		</section>
+
+		<section data-kind="record" hidden>
+			<p class="nota" data-text="recordNote"></p>
+		</section>
+
+		<section data-kind="mute" hidden>
+			<label for="sound" data-text="sound"></label>
+			<select id="sound" data-setting="sound">
+				<option value="microphone" data-text="microphone"></option>
+				<option value="desktop" data-text="desktop"></option>
+			</select>
+		</section>
+
+		<section data-kind="source" hidden>
+			<label for="source" data-text="source"></label>
+			<select id="source" data-setting="source"></select>
+			<label for="canvas" data-text="canvas"></label>
+			<select id="canvas" data-setting="canvas">
+				<option value="both" data-text="both"></option>
+				<option value="horizontal" data-text="horizontal"></option>
+				<option value="vertical" data-text="vertical"></option>
+			</select>
+			<p class="nota" data-text="sourceNote"></p>
+		</section>
+
+		<section data-kind="channel" hidden>
+			<button id="copy" type="button" data-text="copy"></button>
+			<p class="nota" data-text="copyNote"></p>
+			<label for="title" data-text="title"></label>
+			<textarea id="title" data-setting="title" rows="3" maxlength="140"></textarea>
+			<label for="category" data-text="category"></label>
+			<div class="fila">
+				<input id="category" type="text" readonly />
+				<button id="clear" type="button" data-text="clear"></button>
+			</div>
+			<label for="tags" data-text="tags"></label>
+			<input id="tags" type="text" data-setting="tags" />
+			<p class="nota" data-text="channelNote"></p>
+		</section>
+	</body>
+</html>

@@ -108,7 +108,11 @@ impl SharkStreamApp {
                 Event::StreamKey(result) => self.on_stream_key(result),
                 Event::Channel(result) => self.info.on_loaded(result),
                 Event::ChannelChanged => self.info.on_changed_elsewhere(),
-                Event::ChannelSaved(result) => self.info.on_saved(result),
+                Event::ChannelSaved(result) => {
+                    let from_outside = self.remote.is_saving();
+                    self.remote.channel_saved(result.as_ref().map(|_| ()).map_err(String::clone));
+                    self.info.on_saved(result, from_outside);
+                }
                 Event::Categories { query, found } => self.info.on_categories(&query, found),
                 Event::Listening(state) => self.activity.state = state,
                 Event::Activity(new) => self.activity.add(new),
@@ -127,6 +131,7 @@ impl SharkStreamApp {
 
     /// What was known of the channel goes away with its account.
     fn forget_channel(&mut self) {
+        self.remote.channel_saved(Err(tr("La cuenta se desconectó.", "The account was disconnected.").into()));
         self.info = StreamInfo::default();
         self.activity = ActivityList::default();
         self.session_of = None;
@@ -145,7 +150,7 @@ impl SharkStreamApp {
         self.refresh_lists();
     }
 
-    fn start_stream(&mut self) {
+    pub(super) fn start_stream(&mut self) {
         if self.login().is_none() {
             // Without an account there is no key: the settings say how to connect it.
             self.open_account();

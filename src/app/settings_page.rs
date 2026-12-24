@@ -66,6 +66,7 @@ impl SharkStreamApp {
                     self.transition_section(ui, &mut changes);
                     self.stream_section(ui, &mut changes);
                     self.account_section(ui);
+                    self.stream_deck_section(ui);
                     about::section(ui);
                     ui.add_space(16.0);
                 });

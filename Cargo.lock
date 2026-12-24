@@ -3089,6 +3089,7 @@ version = "0.1.4-dev"
 dependencies = [
  "cc",
  "eframe",
+ "getrandom 0.4.3",
  "raw-window-handle",
  "rfd",
  "serde",
