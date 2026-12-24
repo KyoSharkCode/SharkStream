@@ -11,10 +11,15 @@
 <link href="https://fonts.googleapis.com/css2?family=Cherry+Bomb+One&family=Fredoka:wght@600;700&family=M+PLUS+Rounded+1c:wght@400;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="texto.css">
 </head>
-<body>
+<body data-titulo-es="SharkStream · Firma del código" data-titulo-en="SharkStream · Code signing">
+<nav class="idioma" aria-label="Idioma / Language">
+  <button type="button" data-idioma="es" aria-pressed="true">ES</button>
+  <button type="button" data-idioma="en" aria-pressed="false">EN</button>
+</nav>
 <main>
-  <a class="volver" href="./"><img src="icono.png" alt=""> SharkStream</a>
+  <a class="volver enlace-idioma" href="./"><img src="icono.png" alt=""> SharkStream</a>
 
+  <div class="es">
   <h1>Política de firma del código</h1>
   <p class="fecha">Última actualización: 24 de diciembre de 2026</p>
 
@@ -57,7 +62,7 @@
 
     <h2>Privacidad</h2>
     <p>SharkStream no envía información a otros sistemas salvo en lo que explica su
-      <a href="privacidad.html">política de privacidad</a>: Twitch, cuando conectas tu cuenta y transmites, y
+      <a class="enlace-idioma" href="privacidad.html">política de privacidad</a>: Twitch, cuando conectas tu cuenta y transmites, y
       las páginas que añades como fuente.</p>
 
     <h2>Avisos</h2>
@@ -65,8 +70,65 @@
       usado mal, avisa en <a href="https://github.com/KyoSharkCode/SharkStream/issues">GitHub</a>.</p>
 
   </div>
+  </div>
 
-  <footer>© 2026 KyoSumiVT · <a href="./">Descargar SharkStream</a> · <a href="privacidad.html">Privacidad</a></footer>
+  <div class="en">
+  <h1>Code signing policy</h1>
+  <p class="fecha">Last updated: December 24, 2026</p>
+
+  <div class="tarjeta">
+    <h2>Status</h2>
+    <!-- When SignPath Foundation approves the project, replace this paragraph with:
+         "Free code signing provided by SignPath.io, certificate by SignPath Foundation." -->
+    <p class="resumen"><b>Pending.</b> SharkStream is applying for free code signing provided by
+      <a href="https://signpath.io">SignPath.io</a>, with a certificate by
+      <a href="https://signpath.org">SignPath Foundation</a>. Until it is approved, releases are not
+      signed and Windows may show a warning when you install them.</p>
+
+    <h2>What is signed</h2>
+    <ul>
+      <li>The SharkStream executable (<code>SharkStream.exe</code>) and the installer
+        (<code>SharkStream-X.Y.Z-Setup.exe</code>) of each release published on
+        <a href="https://github.com/KyoSharkCode/SharkStream/releases">GitHub Releases</a>.</li>
+      <li>Only what belongs to this project is signed. Third-party components shipped with SharkStream (the
+        engine, FFmpeg, Qt, the browser of the web source…) are distributed unmodified and without signing
+        them with the SharkStream certificate.</li>
+    </ul>
+
+    <h2>How it is built</h2>
+    <ul>
+      <li>Everything that is signed is built by GitHub Actions from the public source code of the
+        <a href="https://github.com/KyoSharkCode/SharkStream">KyoSharkCode/SharkStream</a> repository, with the
+        <code>.github/workflows/build.yml</code> workflow. Nothing built on a personal computer is ever
+        signed.</li>
+      <li>Signing only happens when a release is published: a <code>vX.Y.Z</code> tag on the main
+        branch, which must match the project version.</li>
+      <li>Every signing request is approved manually by an approver before the release is published.</li>
+    </ul>
+
+    <h2>Team roles</h2>
+    <ul>
+      <li><b>Committer and reviewer:</b> KyoSumiVT (<a href="https://github.com/KyoSharkCode">@KyoSharkCode</a>).
+        All changes reach the main branch through pull requests that she reviews.</li>
+      <li><b>Approver:</b> KyoSumiVT.</li>
+    </ul>
+    <p>Team accounts on GitHub and SignPath must use multi-factor authentication.</p>
+
+    <h2>Privacy</h2>
+    <p>This program will not transfer any information to other networked systems unless specifically
+      requested by the user or the person installing or operating it, except as described in its
+      <a class="enlace-idioma" href="privacidad.html">privacy policy</a>: Twitch, when you connect your account and stream, and the
+      pages you add as a source.</p>
+
+    <h2>Reports</h2>
+    <p>If you think a file signed with the SharkStream certificate does not come from this project or has
+      been misused, report it on <a href="https://github.com/KyoSharkCode/SharkStream/issues">GitHub</a>.</p>
+  </div>
+  </div>
+
+  <footer>© 2026 KyoSumiVT · <a class="enlace-idioma" href="./"><span class="es">Descargar SharkStream</span><span class="en">Download SharkStream</span></a>
+    · <a class="enlace-idioma" href="privacidad.html"><span class="es">Privacidad</span><span class="en">Privacy</span></a></footer>
 </main>
+<script src="idioma.js"></script>
 </body>
 </html>

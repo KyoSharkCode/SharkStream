@@ -10,6 +10,8 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@700&family=Cherry+Bomb+One&family=Fredoka:wght@500;600;700&family=M+PLUS+Rounded+1c:wght@400;700&display=swap" rel="stylesheet">
 <style>
+  /* Cada texto va en los dos idiomas; solo se ve el de la página. */
+  html[lang="es"] .en, html[lang="en"] .es { display: none !important; }
   :root {
     --abisal: #0A1030; --indigo: #2B2F7A; --aleta: #3A7BD5; --bioluz: #6FE3F0;
     --espuma: #C9E6F2; --lavanda: #BDB0E6; --perla: #F5F3FB; --oro: #F4C542;
@@ -39,6 +41,12 @@
   @keyframes oleaje { from { transform: translateX(0); } to { transform: translateX(-50%); } }
   .aleta-nada { position: absolute; bottom: 70px; width: 46px; animation: nadar 22s linear infinite; }
   @keyframes nadar { from { left: -60px; } to { left: 105vw; } }
+
+  .idioma { position: fixed; top: 16px; left: 16px; z-index: 2; display: flex; gap: 6px; }
+  .idioma button { font-family: "Chakra Petch", sans-serif; font-weight: 700; font-size: 13px; letter-spacing: 1px;
+    color: var(--espuma); background: rgba(15, 26, 74, .8); border: 2px solid var(--indigo); border-radius: 999px;
+    padding: 4px 12px; cursor: pointer; }
+  .idioma button[aria-pressed="true"] { color: var(--abisal); background: var(--bioluz); border-color: var(--bioluz); }
 
   main { position: relative; z-index: 1; max-width: 920px; margin: 0 auto; padding: 56px 20px 180px; }
   .marca { display: flex; align-items: center; gap: 18px; justify-content: center; flex-wrap: wrap; }
@@ -137,76 +145,88 @@
   </svg>
 </div>
 
+<nav class="idioma" aria-label="Idioma / Language">
+  <button type="button" data-idioma="es" aria-pressed="true">ES</button>
+  <button type="button" data-idioma="en" aria-pressed="false">EN</button>
+</nav>
+
 <main>
   <div class="marca">
     <img src="icono.png" alt="">
     <h1>SharkStream</h1>
   </div>
-  <p class="lema">Directos y grabaciones para VTubers, en horizontal y vertical a la vez, gratis para Windows 🦈📡</p>
+  <p class="lema"><span class="es">Directos y grabaciones para VTubers, en horizontal y vertical a la vez, gratis para Windows 🦈📡</span><span class="en">Streaming and recording for VTubers, horizontal and vertical at once, free for Windows 🦈📡</span></p>
 
   <section class="tarjeta">
     <div class="descarga">
       <div>
         <span class="chip" id="estado">EARLY ACCESS</span>
-        <div class="version" id="version">Buscando la última versión…</div>
-        <div class="detalle" id="detalle">Windows 10 y 11 (64 bits)</div>
+        <div class="version" id="version"><span class="es">Buscando la última versión…</span><span class="en">Looking for the latest version…</span></div>
+        <div class="detalle" id="detalle"><span class="es">Windows 10 y 11 (64 bits)</span><span class="en">Windows 10 and 11 (64-bit)</span></div>
       </div>
       <a class="boton" id="boton" href="https://github.com/KyoSharkCode/SharkStream/releases/latest" aria-disabled="false">
         <svg viewBox="0 0 24 24" fill="none" stroke="#0A1030" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M4 19h16"/></svg>
-        <span id="textoBoton">Descargar para Windows</span>
+        <span id="textoBoton"><span class="es">Descargar para Windows</span><span class="en">Download for Windows</span></span>
       </a>
     </div>
     <div class="secundario" id="secundario">
-      <span id="portable">¿Prefieres sin instalar? <a id="zip" href="https://github.com/KyoSharkCode/SharkStream/releases/latest">Versión portable (.zip)</a> · </span>
-      <a href="https://github.com/KyoSharkCode/SharkStream/releases">Todas las versiones</a>
+      <span id="portable"><span class="es">¿Prefieres sin instalar?</span><span class="en">Rather not install it?</span> <a id="zip" href="https://github.com/KyoSharkCode/SharkStream/releases/latest"><span class="es">Versión portable (.zip)</span><span class="en">Portable version (.zip)</span></a> · </span>
+      <a href="https://github.com/KyoSharkCode/SharkStream/releases"><span class="es">Todas las versiones</span><span class="en">All versions</span></a>
     </div>
     <div class="secundario">
-      🧰 ¿Quieres todas las apps Shark? Instálalas juntas con <a href="https://kyosharkcode.github.io/SharkTools/">SharkTools</a>.
+      🧰 <span class="es">¿Quieres todas las apps Shark? Instálalas juntas con</span><span class="en">Want every Shark app? Install them together with</span> <a href="https://kyosharkcode.github.io/SharkTools/">SharkTools</a>.
     </div>
     <div class="novedades" id="novedades"></div>
   </section>
 
-  <h2>¿Qué trae? ✨</h2>
+  <h2><span class="es">¿Qué trae? ✨</span><span class="en">What's in it? ✨</span></h2>
   <div class="rejilla">
-    <div class="funcion"><h3>Horizontal y vertical a la vez</h3><p>Una sola lista de escenas y fuentes: cada fuente se enciende en el lienzo horizontal, en el vertical o en los dos, y tiene su propio sitio en cada uno.</p></div>
-    <div class="funcion"><h3>Tu avatar por Spout2</h3><p>Tu avatar llega directo desde su programa por la tarjeta gráfica, con fondo transparente y sin capturar ventanas.</p></div>
-    <div class="funcion"><h3>Twitch integrado</h3><p>Conecta tu cuenta con un código y transmite sin copiar ni pegar la clave. La sesión se guarda cifrada con tu cuenta de Windows.</p></div>
-    <div class="funcion"><h3>Graba con la gráfica</h3><p>NVENC, AMF o QuickSync, en MP4 que sigue siendo legible aunque se vaya la luz. Eliges qué lienzo grabar.</p></div>
-    <div class="funcion"><h3>Fuentes de siempre</h3><p>Pantalla, ventana, juego, cámara e imagen. Muévelas y cambia su tamaño con el ratón, y gíralas o voltéalas con un clic derecho.</p></div>
-    <div class="funcion"><h3>Tus overlays</h3><p>Pega el enlace de tus alertas, tu chat o tus metas y aparecen con su fondo transparente, donde tú quieras.</p></div>
-    <div class="funcion"><h3>Transiciones con estilo</h3><p>Corte, desvanecido o stinger: tu propio video con transparencia mientras cambia la escena, distinto para cada lienzo si quieres.</p></div>
-    <div class="funcion"><h3>Ligera y tuya</h3><p>Una ventana nativa que deja la potencia para tu juego. Sin publicidad ni telemetría, en español y en inglés.</p></div>
+    <div class="funcion"><h3><span class="es">Horizontal y vertical a la vez</span><span class="en">Horizontal and vertical at once</span></h3><p><span class="es">Una sola lista de escenas y fuentes: cada fuente se enciende en el lienzo horizontal, en el vertical o en los dos, y tiene su propio sitio en cada uno.</span><span class="en">One list of scenes and sources: turn each source on in the horizontal canvas, in the vertical one or in both, each with its own place.</span></p></div>
+    <div class="funcion"><h3><span class="es">Tu avatar por Spout2</span><span class="en">Your avatar over Spout2</span></h3><p><span class="es">Tu avatar llega directo desde su programa por la tarjeta gráfica, con fondo transparente y sin capturar ventanas.</span><span class="en">Your avatar comes straight from its program through the graphics card, with a transparent background and no window capture.</span></p></div>
+    <div class="funcion"><h3><span class="es">Twitch integrado</span><span class="en">Twitch built in</span></h3><p><span class="es">Conecta tu cuenta con un código y transmite sin copiar ni pegar la clave. La sesión se guarda cifrada con tu cuenta de Windows.</span><span class="en">Connect your account with a code and go live without copying the stream key. The session is stored encrypted with your Windows account.</span></p></div>
+    <div class="funcion"><h3><span class="es">Graba con la gráfica</span><span class="en">Records on the graphics card</span></h3><p><span class="es">NVENC, AMF o QuickSync, en MP4 que sigue siendo legible aunque se vaya la luz. Eliges qué lienzo grabar.</span><span class="en">NVENC, AMF or QuickSync, in MP4 files that still open even after a power cut. You choose which canvas to record.</span></p></div>
+    <div class="funcion"><h3><span class="es">Fuentes de siempre</span><span class="en">The usual sources</span></h3><p><span class="es">Pantalla, ventana, juego, cámara e imagen. Muévelas y cambia su tamaño con el ratón, y gíralas o voltéalas con un clic derecho.</span><span class="en">Screen, window, game, camera and image. Move and resize them with the mouse, and rotate or flip them with a right click.</span></p></div>
+    <div class="funcion"><h3><span class="es">Tus overlays</span><span class="en">Your overlays</span></h3><p><span class="es">Pega el enlace de tus alertas, tu chat o tus metas y aparecen con su fondo transparente, donde tú quieras.</span><span class="en">Paste the link of your alerts, chat or goals and they show up with their transparent background, wherever you want.</span></p></div>
+    <div class="funcion"><h3><span class="es">Transiciones con estilo</span><span class="en">Transitions with style</span></h3><p><span class="es">Corte, desvanecido o stinger: tu propio video con transparencia mientras cambia la escena, distinto para cada lienzo si quieres.</span><span class="en">Cut, fade or stinger: your own video with transparency while the scene changes, a different one for each canvas if you like.</span></p></div>
+    <div class="funcion"><h3><span class="es">Ligera y tuya</span><span class="en">Light and yours</span></h3><p><span class="es">Una ventana nativa que deja la potencia para tu juego. Sin publicidad ni telemetría, en español y en inglés.</span><span class="en">A native window that leaves the power for your game. No ads or telemetry, in Spanish and English.</span></p></div>
   </div>
 
-  <h2>¿Qué viene? 🗺️</h2>
+  <h2><span class="es">¿Qué viene? 🗺️</span><span class="en">What's next? 🗺️</span></h2>
   <div class="rejilla ruta">
-    <div class="burbuja"><h3>Directo vertical a la vez</h3><p>Transmitir los dos lienzos al mismo tiempo, cada uno a su sitio.</p></div>
-    <div class="burbuja"><h3>Cámara virtual</h3><p>Tu escena como cámara en tus llamadas, en horizontal o en vertical.</p></div>
-    <div class="burbuja"><h3>Mezclador completo</h3><p>Más sonidos, pistas separadas y el audio de tu VOD de Twitch aparte.</p></div>
-    <div class="burbuja"><h3>Twitch desde la app</h3><p>Título, categoría, chat y actividad sin salir de SharkStream.</p></div>
-    <div class="burbuja"><h3>Más para tus escenas</h3><p>Filtros, textos y videos como fuentes.</p></div>
+    <div class="burbuja"><h3><span class="es">Directo vertical a la vez</span><span class="en">Vertical stream at the same time</span></h3><p><span class="es">Transmitir los dos lienzos al mismo tiempo, cada uno a su sitio.</span><span class="en">Streaming both canvases at once, each to its own place.</span></p></div>
+    <div class="burbuja"><h3><span class="es">Cámara virtual</span><span class="en">Virtual camera</span></h3><p><span class="es">Tu escena como cámara en tus llamadas, en horizontal o en vertical.</span><span class="en">Your scene as a camera in your calls, horizontal or vertical.</span></p></div>
+    <div class="burbuja"><h3><span class="es">Mezclador completo</span><span class="en">A full mixer</span></h3><p><span class="es">Más sonidos, pistas separadas y el audio de tu VOD de Twitch aparte.</span><span class="en">More sounds, separate tracks and its own audio for your Twitch VOD.</span></p></div>
+    <div class="burbuja"><h3><span class="es">Twitch desde la app</span><span class="en">Twitch from the app</span></h3><p><span class="es">Título, categoría, chat y actividad sin salir de SharkStream.</span><span class="en">Title, category, chat and activity without leaving SharkStream.</span></p></div>
+    <div class="burbuja"><h3><span class="es">Más para tus escenas</span><span class="en">More for your scenes</span></h3><p><span class="es">Filtros, textos y videos como fuentes.</span><span class="en">Filters, texts and videos as sources.</span></p></div>
   </div>
 
   <!-- Capturas: añadir las imágenes en web/capturas/ y quitar «hidden». -->
   <section id="capturas" hidden>
-    <h2>Así se ve 📸</h2>
+    <h2><span class="es">Así se ve 📸</span><span class="en">How it looks 📸</span></h2>
     <div class="capturas">
       <!-- <img src="capturas/ventana.png" alt="La ventana de SharkStream con sus dos lienzos"> -->
     </div>
   </section>
 
-  <h2>Requisitos 🖥️</h2>
+  <h2><span class="es">Requisitos 🖥️</span><span class="en">Requirements 🖥️</span></h2>
   <div class="nota">
-    <ul class="requisitos">
+    <ul class="requisitos es">
       <li><b>Windows 10 u 11</b> de 64 bits.</li>
       <li>Una tarjeta gráfica compatible con <b>Direct3D 11</b>. Con NVIDIA, AMD o Intel recientes se graba y transmite con la gráfica.</li>
       <li>El <b>Visual C++ Redistributable</b> de Microsoft (x64): el instalador lo pone si falta. Con la versión
         portable, si SharkStream no abre, <a href="https://aka.ms/vs/17/release/vc_redist.x64.exe">descárgalo aquí</a>.</li>
     </ul>
+    <ul class="requisitos en">
+      <li><b>Windows 10 or 11</b>, 64-bit.</li>
+      <li>A graphics card that supports <b>Direct3D 11</b>. With a recent NVIDIA, AMD or Intel one, recording and streaming run on it.</li>
+      <li>The Microsoft <b>Visual C++ Redistributable</b> (x64): the installer adds it if it is missing. With the portable
+        version, if SharkStream does not open, <a href="https://aka.ms/vs/17/release/vc_redist.x64.exe">get it here</a>.</li>
+    </ul>
   </div>
 
-  <h2>Antes de instalar 💙</h2>
+  <h2><span class="es">Antes de instalar 💙</span><span class="en">Before you install 💙</span></h2>
   <div class="nota">
+    <div class="es">
     <b>Windows puede avisar</b> («Windows protegió tu PC») porque SharkStream aún no tiene firma digital:
     pulsa <b>Más información → Ejecutar de todas formas</b>.<br>
     <b>No pide permiso de administrador,</b> salvo si a tu PC le falta el Visual C++ Redistributable: entonces lo instala también.<br>
@@ -214,49 +234,65 @@
     que cuenta qué pasó; adjúntalo cuando nos lo cuentes.<br>
     Es software libre: <a href="https://github.com/KyoSharkCode/SharkStream">código en GitHub</a>, y las licencias
     de sus componentes van en la carpeta <i>licenses</i>.
+    </div>
+    <div class="en">
+    <b>Windows may warn you</b> (“Windows protected your PC”) because SharkStream is not digitally signed yet:
+    click <b>More info → Run anyway</b>.<br>
+    <b>It does not ask for administrator permission,</b> unless your PC lacks the Visual C++ Redistributable: then it installs that too.<br>
+    <b>It is in early access</b>: if something fails, the <b>Log</b> button at the bottom left opens the file
+    that tells what happened; attach it when you tell us.<br>
+    It is free software: <a href="https://github.com/KyoSharkCode/SharkStream">code on GitHub</a>, and the licences
+    of its components are in the <i>licenses</i> folder.
+    </div>
   </div>
 
-  <h2>Todas las apps Shark 🧰</h2>
+  <h2><span class="es">Todas las apps Shark 🧰</span><span class="en">All the Shark apps 🧰</span></h2>
   <div class="nota suite">
-    <p><b>SharkTools</b> reúne todas las apps Shark en un solo sitio: instala SharkStream y las demás
+    <p class="es"><b>SharkTools</b> reúne todas las apps Shark en un solo sitio: instala SharkStream y las demás
       con un clic y tenlas siempre al día. Gratis para Windows, sin cuentas ni datos.</p>
+    <p class="en"><b>SharkTools</b> brings all the Shark apps together: install SharkStream and the others
+      with one click and keep them up to date. Free for Windows, no accounts or data.</p>
     <a class="boton" href="https://kyosharkcode.github.io/SharkTools/">
       <svg viewBox="0 0 24 24" fill="none" stroke="#0A1030" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h16v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1zM9 8V5h6v3M4 13h16"/></svg>
-      <span>Conocer SharkTools</span>
+      <span><span class="es">Conocer SharkTools</span><span class="en">Meet SharkTools</span></span>
     </a>
-    <span class="enlace">Software libre: <a href="https://github.com/KyoSharkCode/SharkTools">código en GitHub</a></span>
+    <span class="enlace"><span class="es">Software libre: <a href="https://github.com/KyoSharkCode/SharkTools">código en GitHub</a></span><span class="en">Free software: <a href="https://github.com/KyoSharkCode/SharkTools">code on GitHub</a></span></span>
   </div>
 
   <!-- Se muestra solo si ENLACE_KOFI (en el script de abajo) tiene una dirección. -->
   <section class="apoyo" id="apoyo" hidden>
-    <h2>Apoya SharkStream 💛</h2>
-    <p>SharkStream es gratis y siempre lo será. Si te ayuda en tus directos, puedes invitarme a un café en Ko-fi.</p>
+    <h2><span class="es">Apoya SharkStream 💛</span><span class="en">Support SharkStream 💛</span></h2>
+    <p><span class="es">SharkStream es gratis y siempre lo será. Si te ayuda en tus directos, puedes invitarme a un café en Ko-fi.</span><span class="en">SharkStream is free and always will be. If it helps you with your streams, you can buy me a coffee on Ko-fi.</span></p>
     <a class="boton oro" id="botonKofi" href="#" target="_blank" rel="noopener">
       <svg viewBox="0 0 24 24" fill="none" stroke="#0A1030" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.5-7 10-7 10z"/></svg>
-      <span>Apoyar en Ko-fi</span>
+      <span><span class="es">Apoyar en Ko-fi</span><span class="en">Support on Ko-fi</span></span>
     </a>
   </section>
 
   <footer>
-    Hecho con 💙 por <b>@KyoSumiVT</b>
+    <span class="es">Hecho con 💙 por</span><span class="en">Made with 💙 by</span> <b>@KyoSumiVT</b>
     <div class="botones-pie">
       <a class="boton pequeno" href="https://github.com/KyoSharkCode/SharkStream/issues">
         <svg viewBox="0 0 24 24" fill="none" stroke="#0A1030" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-8l-5 4v-4H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM12 8v3M12 13.5v.01"/></svg>
-        <span>¿Algo falla? Cuéntanoslo</span>
+        <span><span class="es">¿Algo falla? Cuéntanoslo</span><span class="en">Something wrong? Tell us</span></span>
       </a>
       <a class="boton pequeno lavanda" href="https://github.com/KyoSharkCode/SharkStream/blob/main/licenses/LEEME.md">
         <svg viewBox="0 0 24 24" fill="none" stroke="#0A1030" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8zM14 3v5h5M9 13h6M9 17h6"/></svg>
-        <span>Licencias</span>
+        <span><span class="es">Licencias</span><span class="en">Licences</span></span>
       </a>
       <a class="boton pequeno espuma" href="https://github.com/KyoSharkCode/SharkStream/blob/main/MARCA.md">
         <svg viewBox="0 0 24 24" fill="#0A1030" stroke="none" aria-hidden="true"><path d="M2.75 18.76C7.79 17.56 14.75 12.28 21.23 3.4C18.35 7.96 16.91 13.48 18.83 18.76Z"/></svg>
-        <span>Marca</span>
+        <span><span class="es">Marca</span><span class="en">Brand</span></span>
       </a>
     </div>
-    <a href="privacidad.html">Privacidad</a> · <a href="firma.html">Firma del código</a>
-    <p class="legal">© 2026 KyoSumiVT. SharkStream es software libre bajo la licencia GPL 3.0.
+    <a class="enlace-idioma" href="privacidad.html"><span class="es">Privacidad</span><span class="en">Privacy</span></a> ·
+    <a class="enlace-idioma" href="firma.html"><span class="es">Firma del código</span><span class="en">Code signing</span></a>
+    <p class="legal es">© 2026 KyoSumiVT. SharkStream es software libre bajo la licencia GPL 3.0.
       El nombre «SharkStream», el logotipo y el icono no están cubiertos por esa licencia:
       una versión modificada debe llevar otro nombre y otro icono.</p>
+    <p class="legal en">© 2026 KyoSumiVT. SharkStream is free software under the GPL 3.0 licence.
+      The name “SharkStream”, the logo and the icon are not covered by that licence:
+      a modified version must have another name and another icon.</p>
   </footer>
 </main>
 
@@ -283,11 +319,33 @@
     $("apoyo").hidden = false;
   }
 
+  // Idioma: el que pida la dirección (?lang=en), si no el del navegador. No se guarda nada.
+  let idioma = new URLSearchParams(location.search).get("lang") ||
+    ((navigator.language || "es").toLowerCase().startsWith("es") ? "es" : "en");
+  const t = (es, en) => idioma === "es" ? es : en;
+  function ponerIdioma(nuevo) {
+    idioma = nuevo === "en" ? "en" : "es";
+    document.documentElement.lang = idioma;
+    document.title = "SharkStream · " + t("Descargar", "Download");
+    document.querySelector('meta[name="description"]').content = t(
+      "SharkStream: programa gratuito de directos y grabación para Windows, pensado para VTubers: horizontal y vertical a la vez, tu avatar por Spout2 y Twitch integrado.",
+      "SharkStream: free streaming and recording program for Windows, made for VTubers: horizontal and vertical at once, your avatar over Spout2 and Twitch built in.");
+    document.querySelectorAll("[data-idioma]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.idioma === idioma)));
+    // The sister pages open in the same language.
+    document.querySelectorAll("a.enlace-idioma").forEach((a) => {
+      a.href = a.getAttribute("href").split("?")[0] + (idioma === "en" ? "?lang=en" : "");
+    });
+    pintar();
+  }
+  document.querySelectorAll("[data-idioma]").forEach((b) => b.addEventListener("click", () => ponerIdioma(b.dataset.idioma)));
+
   // La última versión publicada (GitHub Releases): su instalador o, mientras no lo haya,
   // su .zip, y sus novedades.
+  let release = null;
+  let estado = "buscando"; // buscando | lista | sin-version
   const megas = (bytes) => (bytes / 1048576).toFixed(0) + " MB";
   const textoSeguro = (texto) => texto.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
-  // Markdown sencillo de las novedades (títulos, listas, negritas).
+  // Markdown sencillo de las novedades (títulos, listas, negritas, código).
   function markdown(md) {
     return md.split(/\r?\n/).map((linea) => {
       let l = textoSeguro(linea).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`(.+?)`/g, "<code>$1</code>");
@@ -296,41 +354,48 @@
       return l ? l + "<br>" : "";
     }).join("");
   }
+  function desactivar(texto) {
+    $("textoBoton").textContent = texto;
+    $("boton").setAttribute("aria-disabled", "true");
+    $("boton").removeAttribute("href");
+  }
+  // Los textos que dependen de la versión, en el idioma de la página.
+  function pintar() {
+    if (estado === "sin-version") {
+      $("estado").textContent = t("MUY PRONTO", "COMING SOON");
+      $("estado").classList.add("oro");
+      $("version").textContent = t("¡Casi lista!", "Almost ready!");
+      desactivar(t("Muy pronto", "Coming soon"));
+      $("secundario").style.display = "none";
+      return;
+    }
+    if (estado !== "lista") return;
+    $("version").textContent = "SharkStream " + release.tag_name.replace(/^v/, "");
+    const instalador = release.assets.find((a) => /-Setup\.exe$/i.test(a.name));
+    const zip = release.assets.find((a) => /\.zip$/i.test(a.name));
+    const archivo = instalador || zip;
+    if (archivo) {
+      const fecha = new Date(release.published_at).toLocaleDateString(idioma, { day: "numeric", month: "long", year: "numeric" });
+      $("boton").href = archivo.browser_download_url;
+      $("textoBoton").textContent = instalador ? t("Descargar para Windows", "Download for Windows") : t("Descargar (.zip)", "Download (.zip)");
+      $("detalle").textContent = t("Windows 10 y 11 (64 bits)", "Windows 10 and 11 (64-bit)") + " · " + megas(archivo.size) + " · " + fecha;
+      // La versión portable, aparte, solo cuando el botón ya es el instalador.
+      if (instalador && zip) $("zip").href = zip.browser_download_url;
+      else $("portable").style.display = "none";
+    } else {
+      // La versión acaba de salir y GitHub aún está preparando el archivo (unos minutos).
+      desactivar(t("Preparando…", "Getting ready…"));
+      $("detalle").textContent = t("La descarga estará lista en unos minutos: vuelve a cargar la página.",
+        "The download will be ready in a few minutes: reload the page.");
+    }
+    // Las novedades se escriben en español al publicar cada versión.
+    if (release.body) $("novedades").innerHTML = "<h3>" + t("Novedades", "What's new (in Spanish)") + "</h3>" + markdown(release.body);
+  }
   fetch("https://api.github.com/repos/KyoSharkCode/SharkStream/releases/latest")
     .then((r) => r.ok ? r.json() : Promise.reject(r.status))
-    .then((release) => {
-      const version = release.tag_name.replace(/^v/, "");
-      $("version").textContent = "SharkStream " + version;
-      const instalador = release.assets.find((a) => /-Setup\.exe$/i.test(a.name));
-      const zip = release.assets.find((a) => /\.zip$/i.test(a.name));
-      const archivo = instalador || zip;
-      const fecha = new Date(release.published_at).toLocaleDateString("es", { day: "numeric", month: "long", year: "numeric" });
-      if (archivo) {
-        $("boton").href = archivo.browser_download_url;
-        if (!instalador) $("textoBoton").textContent = "Descargar (.zip)";
-        $("detalle").textContent = "Windows 10 y 11 (64 bits) · " + megas(archivo.size) + " · " + fecha;
-        // La versión portable, aparte, solo cuando el botón ya es el instalador.
-        if (instalador && zip) $("zip").href = zip.browser_download_url;
-        else $("portable").style.display = "none";
-      } else {
-        // La versión acaba de salir y GitHub aún está preparando el archivo (unos minutos).
-        $("textoBoton").textContent = "Preparando…";
-        $("boton").setAttribute("aria-disabled", "true");
-        $("boton").removeAttribute("href");
-        $("detalle").textContent = "La descarga estará lista en unos minutos: vuelve a cargar la página.";
-      }
-      if (release.body) $("novedades").innerHTML = "<h3>Novedades</h3>" + markdown(release.body);
-    })
-    .catch(() => {
-      // Aún no hay ninguna versión publicada.
-      $("estado").textContent = "MUY PRONTO";
-      $("estado").classList.add("oro");
-      $("version").textContent = "¡Casi lista!";
-      $("textoBoton").textContent = "Muy pronto";
-      $("boton").setAttribute("aria-disabled", "true");
-      $("boton").removeAttribute("href");
-      $("secundario").style.display = "none";
-    });
+    .then((datos) => { release = datos; estado = "lista"; pintar(); })
+    .catch(() => { estado = "sin-version"; pintar(); });
+  ponerIdioma(idioma);
 </script>
 </body>
 </html>

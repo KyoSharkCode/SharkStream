@@ -11,11 +11,16 @@
 <link href="https://fonts.googleapis.com/css2?family=Cherry+Bomb+One&family=Fredoka:wght@600;700&family=M+PLUS+Rounded+1c:wght@400;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="texto.css">
 </head>
-<body>
+<body data-titulo-es="SharkStream · Privacidad" data-titulo-en="SharkStream · Privacy">
 <!-- El mismo texto que PRIVACIDAD.md en el repositorio: cambiar los dos a la vez. -->
+<nav class="idioma" aria-label="Idioma / Language">
+  <button type="button" data-idioma="es" aria-pressed="true">ES</button>
+  <button type="button" data-idioma="en" aria-pressed="false">EN</button>
+</nav>
 <main>
-  <a class="volver" href="./"><img src="icono.png" alt=""> SharkStream</a>
+  <a class="volver enlace-idioma" href="./"><img src="icono.png" alt=""> SharkStream</a>
 
+  <div class="es">
   <h1>Política de privacidad</h1>
   <p class="fecha">Última actualización: 24 de diciembre de 2026</p>
 
@@ -88,8 +93,82 @@
       <i>issue</i> en <a
       href="https://github.com/KyoSharkCode/SharkStream/issues">https://github.com/KyoSharkCode/SharkStream/issues</a>.</p>
   </div>
+  </div>
 
-  <footer>© 2026 KyoSumiVT · <a href="./">Descargar SharkStream</a> · <a href="firma.html">Firma del código</a></footer>
+  <div class="en">
+  <h1>Privacy policy</h1>
+  <p class="fecha">Last updated: December 24, 2026</p>
+
+  <div class="tarjeta">
+    <h2>In short</h2>
+    <p class="resumen"><b>SharkStream collects no data about you.</b> It has no ads, usage statistics or
+      telemetry, and goes through no server of ours: it talks to Twitch directly from your computer. What
+      you record is saved on your computer.</p>
+
+    <h2>What SharkStream does not do</h2>
+    <ul>
+      <li>It sends us nothing: not your streams, your recordings, your scenes or your account.</li>
+      <li>It collects no usage statistics, crash reports or identifiers of your computer.</li>
+      <li>It has no ads and no analytics services.</li>
+      <li>It does not send the picture or the sound it captures out of your computer, except during a stream.
+        While it is open it uses your microphone, the sound of the computer and the sources you have added,
+        to show you the previews and the meters.</li>
+    </ul>
+
+    <h2>When it connects to the internet</h2>
+    <p>SharkStream only connects in these cases:</p>
+    <ol>
+      <li><b>When you connect your Twitch account.</b> You do it, from Settings, with a code you confirm on
+        the Twitch website: SharkStream never sees your password. From then on, when it opens and while it is
+        open, it talks to Twitch (<code>id.twitch.tv</code> and <code>api.twitch.tv</code>) to keep the
+        session and ask for your stream key. It asks for permission to read that key, change the information
+        of the channel and read and write in your chat. What has no place in the application yet (the title
+        and the chat) is not used.</li>
+      <li><b>When you stream.</b> Your picture and your sound go to the servers of Twitch, from when you press
+        the stream button until you end it. Before that it asks Twitch (<code>ingest.twitch.tv</code>) which
+        server is the closest.</li>
+      <li><b>When you use a web source.</b> Each page you add as a source is loaded from its site, as in a
+        browser, and can keep its own cookies in the data folder of SharkStream.</li>
+      <li><b>When you open links.</b> If you click a link, it opens in your browser.</li>
+    </ol>
+    <p>In those connections, each site receives what any web page you visit receives: your IP address and
+      technical details of the request. What they do with that data is governed by their own privacy policies.
+      The one of Twitch:
+      <a href="https://www.twitch.tv/p/legal/privacy-notice/">https://www.twitch.tv/p/legal/privacy-notice/</a></p>
+
+    <h2>What is stored on your computer</h2>
+    <ul>
+      <li><b>Your recordings</b>, in the <code>SharkStream</code> folder of your videos.</li>
+      <li><b>Your settings and your scenes</b>, in the data folder of the app
+        (<code>%APPDATA%\KyoSumiVT\SharkStream</code>). The scenes include the links of your web sources.</li>
+      <li><b>Your Twitch session</b>, in the same folder and encrypted with your Windows account: it does not
+        work on another computer or account. It is deleted when you press «Disconnect» in Settings. You can
+        also remove its permission from the settings of your Twitch account, in «Connections».</li>
+      <li><b>The log</b> of the last time you used it and of the time before, to know what happened if
+        something fails. They have the name of your Twitch channel, the ones of your devices and the folder of
+        your recordings, but never the stream key or the session, and links are left without their private
+        part. They only leave your computer if you share them.</li>
+      <li><b>The data of the pages</b> of your web sources (their cookies and cache).</li>
+    </ul>
+    <p>Versions before 0.1.3 used the folder <code>%APPDATA%\SharkStream</code>. The first time it opens,
+      0.1.3 copies everything to the new folder and leaves the old one as it was, just in case: once you see
+      that everything is in its place, you can delete it.</p>
+    <p>To remove everything, uninstall SharkStream and delete its data folder.</p>
+
+    <h2>The download page</h2>
+    <p>The download page (<a href="https://kyosharkcode.github.io/SharkStream/">https://kyosharkcode.github.io/SharkStream/</a>)
+      is hosted on GitHub Pages, asks GitHub for the latest version and loads its fonts from Google Fonts. It
+      uses no cookies or analytics of its own.</p>
+
+    <h2>Changes and contact</h2>
+    <p>If this policy changes, it will be updated here, with its date. For any question, open an <i>issue</i>
+      on <a href="https://github.com/KyoSharkCode/SharkStream/issues">https://github.com/KyoSharkCode/SharkStream/issues</a>.</p>
+  </div>
+  </div>
+
+  <footer>© 2026 KyoSumiVT · <a class="enlace-idioma" href="./"><span class="es">Descargar SharkStream</span><span class="en">Download SharkStream</span></a>
+    · <a class="enlace-idioma" href="firma.html"><span class="es">Firma del código</span><span class="en">Code signing</span></a></footer>
 </main>
+<script src="idioma.js"></script>
 </body>
 </html>
