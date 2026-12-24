@@ -626,7 +626,7 @@ impl SharkStreamApp {
         let view = &mut self.views[canvas.index() as usize];
         if let Some((width, height)) = engine.preview_frame(canvas, &mut view.seen, &mut view.pixels) {
             // The canvas is opaque: its alpha is left out.
-            for pixel in view.pixels.chunks_exact_mut(4) {
+            for pixel in view.pixels.as_chunks_mut::<4>().0 {
                 pixel[3] = 255;
             }
             let size = [width as usize, height as usize];
