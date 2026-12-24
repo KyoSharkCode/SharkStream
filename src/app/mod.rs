@@ -11,6 +11,8 @@
 //! - `about.rs`: «Acerca de», at the end of the settings.
 //! - `mod.rs`: the window, the previews, the recording and the bars.
 //! - `live.rs`: the stream and the Twitch account.
+//! - `stream_info.rs`: the title, the category and the tags.
+//! - `activity_panel.rs`: what happens in the channel.
 //! - `canvas_edit.rs`: choosing, moving and resizing sources on the previews.
 //! - `menus.rs`: the floating menus (adding a source, quick transformations).
 //! - `mixer.rs`: the mixer.
@@ -19,12 +21,14 @@
 //! - `updates.rs`: the notice of a new version and the update.
 
 mod about;
+mod activity_panel;
 mod canvas_edit;
 mod live;
 mod menus;
 mod mixer;
 mod scenes_panel;
 mod settings_page;
+mod stream_info;
 mod updates;
 
 use std::cell::RefCell;
@@ -46,9 +50,11 @@ use crate::stage::Stage;
 use crate::theme;
 use crate::widgets::{self, ButtonKind};
 
+use activity_panel::ActivityList;
 use live::{Account, Live};
 use scenes_panel::PanelState;
 use settings_page::Lists;
+use stream_info::StreamInfo;
 use updates::Updates;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -136,6 +142,12 @@ pub struct SharkStreamApp {
     account: Account,
     /// Why connecting the account failed, shown in the settings.
     account_error: Option<String>,
+    /// The account with a session, which `info` and `activity` are about.
+    session_of: Option<String>,
+    /// The settings were opened for the account: they go down to it.
+    show_account: bool,
+    info: StreamInfo,
+    activity: ActivityList,
     recording: Recording,
     live: Live,
     notice: Option<Notice>,
@@ -209,6 +221,10 @@ impl SharkStreamApp {
             twitch: Twitch::start(),
             account: Account::Checking,
             account_error: None,
+            session_of: None,
+            show_account: false,
+            info: StreamInfo::default(),
+            activity: ActivityList::default(),
             recording: Recording::Off,
             live: Live::Off,
             notice: None,
@@ -366,15 +382,14 @@ impl SharkStreamApp {
                 ui.label(small(tr("Motor detenido", "Engine stopped"), theme::ERROR));
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let (dot, text) = match &self.account {
-                    Account::Connected { login } => (theme::OK, login.clone()),
-                    Account::Checking => (theme::TEXTO_SECUNDARIO, tr("Comprobando…", "Checking…").to_string()),
+                let (dot, text) = match (self.login(), &self.account) {
+                    (Some(login), _) => (theme::OK, login.to_string()),
+                    (None, Account::Checking) => (theme::TEXTO_SECUNDARIO, tr("Comprobando…", "Checking…").to_string()),
                     _ => (theme::TEXTO_SECUNDARIO, tr("Sin conectar", "Not connected").to_string()),
                 };
                 let response = account_chip(ui, dot, &text);
                 if response.clicked() {
-                    self.page = Page::Settings;
-                    self.refresh_lists();
+                    self.open_account();
                 }
             });
         });
@@ -659,22 +674,6 @@ impl SharkStreamApp {
             ui.painter().image(texture.id(), rect, uv, Color32::WHITE);
         }
     }
-
-    /// The activity of the channel: the place it will have.
-    fn activity(&self, ui: &mut Ui) {
-        panel_frame().show(ui, |ui| {
-            ui.set_min_size(ui.available_size());
-            widgets::section(ui, tr("Actividad", "Activity"));
-            ui.add_space(4.0);
-            ui.label(small(
-                tr(
-                    "Aquí saldrán los seguidores, subs, bits, raids y canjes de Twitch. Llega en un próximo paso.",
-                    "Twitch follows, subs, bits, raids and redemptions will show here. Coming in a next step.",
-                ),
-                theme::TEXTO_SECUNDARIO,
-            ));
-        });
-    }
 }
 
 /// The frame of the blocks of the window: a raised panel with a border.
@@ -798,6 +797,7 @@ impl eframe::App for SharkStreamApp {
     /// runs, and the recording and the stream must be looked after all the same.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.follow_account();
+        self.follow_channel();
         self.follow_recording();
         self.follow_stream();
         self.follow_update(ctx);

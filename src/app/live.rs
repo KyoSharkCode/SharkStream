@@ -8,6 +8,8 @@ use sharkstream::i18n::{tr, trf};
 use sharkstream::log;
 use sharkstream::twitch::Event;
 
+use super::activity_panel::ActivityList;
+use super::stream_info::StreamInfo;
 use super::{clock, decimal, open_page, Notice, Page, SharkStreamApp};
 use crate::engine::StreamState;
 use crate::theme;
@@ -84,26 +86,69 @@ impl SharkStreamApp {
                     // The page already carries the code: usually there is only a button to press.
                     open_page(&page);
                     self.account = Account::Waiting { code, page };
+                    self.show_account = true;
                 }
                 Event::Connected { login } => {
                     self.account_error = None;
+                    if self.session_of.as_ref() != Some(&login) {
+                        self.forget_channel();
+                        self.session_of = Some(login.clone());
+                    }
                     self.account = Account::Connected { login };
+                    self.load_channel();
                 }
-                Event::NotConnected => self.account = Account::NotConnected,
-                Event::Failed(message) => {
-                    self.account_error = Some(message);
+                Event::NotConnected => {
+                    self.forget_channel();
                     self.account = Account::NotConnected;
                 }
+                Event::Failed(message) => {
+                    self.account_error = Some(message);
+                    self.back_to_account();
+                }
                 Event::StreamKey(result) => self.on_stream_key(result),
+                Event::Channel(result) => self.info.on_loaded(result),
+                Event::ChannelChanged => self.info.on_changed_elsewhere(),
+                Event::ChannelSaved(result) => self.info.on_saved(result),
+                Event::Categories { query, found } => self.info.on_categories(&query, found),
+                Event::Listening(state) => self.activity.state = state,
+                Event::Activity(new) => self.activity.add(new),
             }
         }
     }
 
+    /// Connecting did not go ahead: the account there was, if any (it was only
+    /// being given a new permission).
+    pub(super) fn back_to_account(&mut self) {
+        self.account = match &self.session_of {
+            Some(login) => Account::Connected { login: login.clone() },
+            None => Account::NotConnected,
+        };
+    }
+
+    /// What was known of the channel goes away with its account.
+    fn forget_channel(&mut self) {
+        self.info = StreamInfo::default();
+        self.activity = ActivityList::default();
+        self.session_of = None;
+    }
+
+    /// The account that can be used. While a new permission is being approved it
+    /// is still the one there was.
+    pub(super) fn login(&self) -> Option<&str> {
+        self.session_of.as_deref()
+    }
+
+    /// Opens the settings at the account.
+    pub(super) fn open_account(&mut self) {
+        self.page = Page::Settings;
+        self.show_account = true;
+        self.refresh_lists();
+    }
+
     fn start_stream(&mut self) {
-        if !matches!(self.account, Account::Connected { .. }) {
+        if self.login().is_none() {
             // Without an account there is no key: the settings say how to connect it.
-            self.page = Page::Settings;
-            self.refresh_lists();
+            self.open_account();
             return;
         }
         self.notice = None;
@@ -193,7 +238,7 @@ impl SharkStreamApp {
     /// The button of the stream and how it is going.
     pub(super) fn live_controls(&mut self, ui: &mut Ui) {
         let ready = self.ready();
-        let connected = matches!(self.account, Account::Connected { .. });
+        let connected = self.login().is_some();
         let engine = self.engine.as_ref().ok();
         match &self.live {
             Live::Off if !connected => {

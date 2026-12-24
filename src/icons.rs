@@ -33,6 +33,8 @@ fn path(name: &str) -> &'static str {
         "sonido" => "M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 0 1 0 6",
         "silencio" => "M4 9v6h4l5 4V5L8 9zM16 9l5 6M21 9l-5 6",
         "desplegar" => "M6 9l6 6 6-6",
+        "estrella" => "M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.8l-5.2 2.8 1-5.8-4.3-4.1 5.9-.9z",
+        "corazon" => "M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.5-7 10-7 10z",
         // Own to SharkStream, drawn in the same manner.
         "subir" => "M6 15l6-6 6 6",
         "pantalla" => "M3 5h18v11H3zM12 16v4M8 20h8",
@@ -41,6 +43,10 @@ fn path(name: &str) -> &'static str {
         "camara" => "M5 7h8a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zM15 11.5l6-3.5v8l-6-3.5",
         "imagen" => "M3 5h18v14H3zM3 17l5-5 4.5 4.5 3-3L21 18M17.5 9a1.5 1.5 0 1 1-3 0a1.5 1.5 0 1 1 3 0",
         "avatar" => "M16 8a4 4 0 1 1-8 0a4 4 0 1 1 8 0M4 20.5a8 7 0 0 1 16 0",
+        "regalo" => "M4 9h16v4H4zM5.5 13v7h13v-7M12 9v11M12 9C8 9 6.5 7.5 7 5.7C7.6 3.6 11 4 12 9C13 4 16.4 3.6 17 5.7C17.5 7.5 16 9 12 9",
+        "gema" => "M7 5h10l4 5-9 10L3 10zM3 10h18M9 10l3 10 3-10",
+        "grupo" => "M12.5 8.5a3.5 3.5 0 1 1-7 0a3.5 3.5 0 1 1 7 0M2.5 19.5a6.5 6 0 0 1 13 0M15.5 5.2a3.5 3.5 0 0 1 0 6.6M18 14.2a6 6 0 0 1 3.5 5.3",
+        "canje" => "M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0M12 7.5l4.5 4.5-4.5 4.5L7.5 12z",
         "web" => "M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0M3 12h18M16 12a4 9 0 1 1-8 0a4 9 0 1 1 8 0",
         _ => "",
     }
@@ -352,6 +358,12 @@ mod tests {
             "silencio",
             "desplegar",
             "subir",
+            "estrella",
+            "corazon",
+            "regalo",
+            "gema",
+            "grupo",
+            "canje",
         ];
         for name in names.into_iter().chain(Kind::ALL.map(of_kind)) {
             let shapes = parse(path(name));

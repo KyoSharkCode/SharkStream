@@ -6,8 +6,10 @@
 //! previews, as around SharkCut's viewer, almost black: it does not change how
 //! their colours look.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use eframe::egui::epaint::text::{FontInsert, FontPriority, InsertFontFamily};
 use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, FontId};
 
 // Surfaces, from deepest to most raised.
@@ -63,6 +65,48 @@ pub fn bold(size: f32) -> FontId {
 /// there: the first file of the list that can be read.
 fn system_font(files: &[&str]) -> Option<Vec<u8>> {
     files.iter().find_map(|file| std::fs::read(file).ok())
+}
+
+/// The scripts the font of the system does not have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Script {
+    /// Japanese and Chinese share most of their characters.
+    Han,
+    Hangul,
+}
+
+fn script(letter: char) -> Option<Script> {
+    match letter {
+        '\u{1100}'..='\u{11FF}' | '\u{3130}'..='\u{318F}' | '\u{AC00}'..='\u{D7AF}' => Some(Script::Hangul),
+        '\u{2E80}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}' | '\u{FF00}'..='\u{FFEF}' | '\u{20000}'..='\u{3FFFF}' => {
+            Some(Script::Han)
+        }
+        _ => None,
+    }
+}
+
+/// Gets ready to show a text someone else wrote (the names on Twitch): the
+/// first time it has Japanese, Chinese or Korean, their fonts of Windows are
+/// added behind the usual one. They are large, so not before.
+pub fn prepare_for(ctx: &egui::Context, text: &str) {
+    static ADDED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+    for script in text.chars().filter_map(script) {
+        if ADDED[script as usize].swap(true, Ordering::Relaxed) {
+            continue;
+        }
+        let windows = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into());
+        let files: &[&str] = match script {
+            Script::Han => &["YuGothM.ttc", "msyh.ttc"],
+            Script::Hangul => &["malgun.ttf"],
+        };
+        for file in files {
+            if let Ok(bytes) = std::fs::read(format!("{windows}\\Fonts\\{file}")) {
+                let families = [FontFamily::Proportional, FontFamily::Name(BOLD.into())];
+                let families = families.map(|family| InsertFontFamily { family, priority: FontPriority::Lowest });
+                ctx.add_font(FontInsert::new(file, FontData::from_owned(bytes), families.to_vec()));
+            }
+        }
+    }
 }
 
 pub fn install(ctx: &egui::Context) {
@@ -143,4 +187,17 @@ pub fn install(ctx: &egui::Context) {
             };
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn knows_which_texts_need_another_font() {
+        assert_eq!("El ñandú ¡olé! Привет".chars().find_map(script), None);
+        assert_eq!("星街".chars().find_map(script), Some(Script::Han));
+        assert_eq!("すいせい".chars().find_map(script), Some(Script::Han));
+        assert_eq!("한국어".chars().find_map(script), Some(Script::Hangul));
+    }
 }

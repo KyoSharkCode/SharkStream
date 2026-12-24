@@ -8,15 +8,14 @@ Lo que incluye cada etapa y cómo va. Las decisiones técnicas están en
 | 0. Cimientos | Motor fijado y compilado en GitHub, licencia y créditos | Hecha |
 | 1. Primer latido | La aplicación arranca el motor y muestra la pantalla en la vista previa | Hecha |
 | 2. Grabar y transmitir | Codificador de GPU, audio, grabación y directo en Twitch, con la cuenta conectada | Hecha (versión 0.1.0) |
-| 3. Escenas, fuentes y lienzo vertical | La ventana definitiva; escenas con fuentes de pantalla, ventana, juego, cámara e imagen; una escena, dos disposiciones (horizontal y vertical); mover con el ratón; transiciones (desvanecido y stinger con transparencia); mezclador con pistas y VOD de Twitch; información del directo y actividad; fuente de navegador | En curso: la ventana, el lienzo vertical, las transiciones y la fuente web están hechos (0.1.x); faltan las pistas y el VOD, la información del directo y la actividad |
+| 3. Escenas, fuentes y lienzo vertical | La ventana definitiva; escenas con fuentes de pantalla, ventana, juego, cámara e imagen; una escena, dos disposiciones (horizontal y vertical); mover con el ratón; transiciones (desvanecido y stinger con transparencia); mezclador con pistas y VOD de Twitch; información del directo y actividad; fuente de navegador | En curso: la ventana, el lienzo vertical, las transiciones y la fuente web están hechos (0.1.x), y la información del directo y la actividad, en la 0.1.4; faltan las pistas y el VOD |
 | 4. Spout2 | Fuente propia para el avatar | Hecha (probada con el avatar de Kyo) |
 | 5. Directo vertical y cámara virtual | El directo de los dos lienzos a la vez y una cámara virtual para cada uno | Pendiente |
 | 6. Estreno | Instalador y entrada en el catálogo de SharkTools | En curso: instalador desde la 0.1.1 |
 
 ## La 0.1.3
 
-Una versión grande, que se publica cuando estén todas sus partes (un *pull request* cada
-una):
+Una versión grande, hecha por partes (un *pull request* cada una):
 
 | Parte | Qué incluye |
 | --- | --- |
@@ -26,6 +25,11 @@ una):
 | Fase 2 · Interfaz | El tema de la familia, los iconos comunes y «Acerca de» |
 | Fase 3 · Idiomas | Elegir español o inglés en la aplicación y en la web |
 | Actualización | Que la aplicación avise de sus versiones nuevas y se instalen con un clic |
+
+## La 0.1.4
+
+Twitch desde la aplicación: el título, la categoría y las etiquetas del directo, y la
+actividad del canal (seguidores, suscripciones, bits, raids y canjes).
 
 ## Más adelante
 

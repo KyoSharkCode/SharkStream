@@ -160,7 +160,9 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
   mismos nombres, y los propios (los tipos de fuente y «subir») dibujados igual. Nunca
   caracteres de la fuente (salían a distintas alturas y alguno no existía en ella).
 - Piezas de la ventana (`src/widgets.rs`): botones, pestañas, interruptores, deslizadores,
-  medidores y etiquetas de la familia. Todo color, tamaño y radio sale de `src/theme.rs`.
+  medidores y etiquetas de la familia. Todo color, tamaño y radio sale de `src/theme.rs`. Los textos
+  que escriben otras personas pasan por `theme::prepare_for`, que añade las fuentes de japonés,
+  chino y coreano de Windows la primera vez que hacen falta.
   Lo que tiene el teclado (con Tab) se marca con el acento.
 - Cada cambio de escena deja en el registro cuántos fotogramas se retrasaron en los 4 s
   siguientes (`watch_scene_change` en `src/app/mod.rs`), para ver si una transición
@@ -176,7 +178,8 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
 - El motor necesita el Visual C++ Redistributable: el instalador lo lleva dentro y lo
   instala si falta.
 - La ventana está en `src/app/`: `mod.rs` (la distribución, las vistas previas, la
-  grabación y las barras), `live.rs` (directo y cuenta), `mixer.rs` (mezclador),
+  grabación y las barras), `live.rs` (directo y cuenta), `stream_info.rs` (título, categoría y
+  etiquetas), `activity_panel.rs` (la actividad), `mixer.rs` (mezclador),
   `scenes_panel.rs` (escenas y fuentes a la izquierda, la fuente elegida a la derecha),
   `settings_page.rs` (Ajustes), `updates.rs` (el aviso de versión nueva) y `about.rs` («Acerca de», al final de los Ajustes; sin
   Ko-fi, que en la familia solo va en SharkTools y en las webs). Lo que sigue pasando con la ventana minimizada (el directo,
@@ -198,10 +201,7 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
   (SharkTools también instala en silencio, pero sin eso). La copia portable solo avisa y lleva a
   la web. Una `-dev` se actualiza a su versión final. `SHARKSTREAM_SERVIDOR` apunta a otro
   servidor que responda como GitHub, para probarlo.
-- Pasos de la etapa 3 que faltan: mezclador con más
-  sonidos, pistas 1–6 y VOD de Twitch; información del directo y actividad (EventSub,
-  hará falta pedir más permisos a Twitch). En la ventana ya tienen su sitio, con un
-  texto que dice que llegan.
+- Pasos de la etapa 3 que faltan: mezclador con más sonidos, pistas 1–6 y VOD de Twitch.
 - Carpeta de datos: `%APPDATA%\KyoSumiVT\SharkStream` (`src/paths.rs`). `prepare_data_dir` la
   elige al arrancar, antes del registro y con una sola copia abierta: la primera vez copia la
   de las versiones anteriores a la 0.1.3 (`%APPDATA%\SharkStream`), que se queda como estaba.
@@ -216,8 +216,26 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
   dispositivo (`id.twitch.tv/oauth2/device` y `/token`), y se renueva con el
   `refresh_token` sin secreto.
 - Permisos pedidos: `channel:read:stream_key`, `channel:manage:broadcast`,
-  `user:read:chat` y `user:write:chat` (estos tres para el título y el chat de etapas
-  siguientes, sin volver a pedir permiso).
+  `user:read:chat` y `user:write:chat` (estos dos, para el chat de una etapa siguiente) y,
+  desde la 0.1.4, `moderator:read:followers`, `channel:read:subscriptions`, `bits:read` y
+  `channel:read:redemptions`, para la actividad. A una sesión anterior le faltan: se ve en los
+  `scopes` de `/validate`, y el panel de actividad ofrece volver a aprobarla («Dar permiso»),
+  sin perder mientras tanto la que hay (`back_to_account`).
+- Información del directo (`src/twitch/channel.rs`): `GET` y `PATCH /helix/channels` (título,
+  `game_id`, `tags`; sin categoría, `"0"`) y `GET /helix/search/categories`. Límites: título de
+  140, 10 etiquetas de 25 sin espacios ni símbolos. Lo que se está escribiendo no se pierde si
+  cambia desde otro sitio, y lo recién guardado no se vuelve a leer en 10 s.
+- Actividad (`src/twitch/activity.rs`): EventSub por WebSocket (`tungstenite`, con el mismo TLS
+  que `ureq`) en el hilo que abrió la sesión. Bienvenida, una suscripción por tipo (la que
+  Twitch rechaza se anota y no detiene las demás), los últimos 20 seguidores, y a escuchar.
+  Sigue los `session_reconnect` (solo hacia `*.twitch.tv`), no repite mensajes, da la conexión
+  por perdida tras 40 s de silencio y reintenta con esperas de 2 a 60 s. Los nombres y mensajes
+  no se guardan ni van al registro.
+- Cada sesión tiene un número (`Twitch::session`): el hilo de la actividad de una sesión vieja
+  termina solo. El `refresh_token` se usa una sola vez: `refresh_tokens` recibe el token que
+  caducó, para que dos hilos no renueven a la vez.
+- `SHARKSTREAM_TWITCH=127.0.0.1:puerto` apunta a un Twitch de mentira, solo en compilaciones de
+  desarrollo (`debug_assertions`).
 - La sesión se guarda en `twitch.dat`, cifrada con DPAPI (`src/secret.rs`). Solo se olvida
   si Twitch la da por terminada, nunca por un fallo de la red. Ni los tokens
   ni la clave de transmisión se escriben nunca en el registro.
@@ -237,8 +255,9 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
   transiciones (desvanecido y stinger con transparencia) y la fuente web para overlays.
 - 0.1.3: iconos dibujados (ya no se desalinean), el punto del stinger en fotogramas, el
   recorte por lienzo y por escena (Alt + arrastrar una esquina) y cajas de hasta 10 lienzos.
-  Sin publicar todavía: Kyo decidió que lleve también la puesta al día con la familia
-  SharkTools, en fases (un pull request cada una), y publicarla cuando estén todas.
+  Lleva también la puesta al día con la familia SharkTools: carpeta de datos, aspecto,
+  idiomas y actualización.
+- 0.1.4: Twitch desde la aplicación: título, categoría y etiquetas, y la actividad del canal.
 - Mientras se trabaja en la siguiente, la versión lleva `-dev` (por ejemplo
   `0.1.3-dev`); la compilación no deja publicar una versión `-dev`.
 

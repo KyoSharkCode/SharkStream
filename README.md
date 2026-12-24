@@ -20,8 +20,10 @@ escrita en Rust (la ventana es nativa, sin navegador embebido). Está en acceso 
   vista previa, con imán a los bordes y al centro.
 - **Transiciones.** Corte, desvanecido o stinger: un video con transparencia que pasa por
   encima mientras cambia la escena, distinto para cada lienzo si quieres.
-- **Twitch integrado.** Conectas tu cuenta con un código y transmites sin copiar la clave. La
-  sesión se guarda cifrada con tu cuenta de Windows.
+- **Twitch integrado.** Conectas tu cuenta con un código y transmites sin copiar la clave.
+  Cambias el título, la categoría y las etiquetas desde la app, y ves al momento tus
+  seguidores, suscripciones, bits, raids y canjes. La sesión se guarda cifrada con tu cuenta
+  de Windows.
 - **Graba y transmite con la tarjeta gráfica** (NVENC, AMF o QuickSync) o, si no hay, con el
   procesador. Las grabaciones son MP4 que siguen siendo legibles si el equipo se apaga a
   mitad, y van a la carpeta `SharkStream` de tus videos.
@@ -58,7 +60,7 @@ me encuentras en directo como KyoSumiVT. ¡Bienvenid@ a la manada! 💙
 ## Privacidad
 
 No recoge datos: no hay publicidad ni telemetría, y no pasa por ningún servidor nuestro. Se
-conecta a Twitch para tu cuenta y tus directos, a las páginas que añadas como fuente y a
+conecta a Twitch para tu cuenta, tus directos y la actividad de tu canal, a las páginas que añadas como fuente y a
 GitHub para saber si hay una versión nueva. Tus escenas, tus ajustes y tu sesión (cifrada) se guardan en `%APPDATA%\KyoSumiVT\SharkStream`.
 Todos los detalles, en la [política de privacidad](PRIVACIDAD.md).
 

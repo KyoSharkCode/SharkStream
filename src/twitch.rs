@@ -10,10 +10,16 @@
 //!
 //! Everything that goes to the network runs on its own thread; the results
 //! arrive as [`Event`]s, which the window collects with [`Twitch::events`].
+//!
+//! - `channel.rs`: the title, the category and the tags of the channel.
+//! - `activity.rs`: the follows, subscriptions, bits… as they happen.
+
+pub mod activity;
+pub mod channel;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -21,21 +27,49 @@ use serde_json::Value;
 
 use crate::i18n::{tr, trf};
 use crate::{log, paths, secret};
+use activity::{Activity, Listening};
+use channel::{Category, Channel};
 
 /// The identifier of SharkStream at Twitch. It is public: it names the
 /// application, it does not open anything by itself.
 pub const CLIENT_ID: &str = "03w8r6vf3mg7ua4v9s6652pvr62n8p";
 
 /// What SharkStream asks to be allowed to do: read the stream key, change the
-/// title and category, and read and write in the chat (the last three, for the
-/// next steps).
-const SCOPES: &str = "channel:read:stream_key channel:manage:broadcast user:read:chat user:write:chat";
+/// title and category, read and write in the chat (these two, for a next step),
+/// and know of new followers, subscriptions, bits and redemptions.
+const SCOPES: &str = "channel:read:stream_key channel:manage:broadcast user:read:chat user:write:chat \
+    moderator:read:followers channel:read:subscriptions bits:read channel:read:redemptions";
 
-const DEVICE_URL: &str = "https://id.twitch.tv/oauth2/device";
-const TOKEN_URL: &str = "https://id.twitch.tv/oauth2/token";
-const VALIDATE_URL: &str = "https://id.twitch.tv/oauth2/validate";
-const REVOKE_URL: &str = "https://id.twitch.tv/oauth2/revoke";
-const STREAM_KEY_URL: &str = "https://api.twitch.tv/helix/streams/key";
+/// Where Twitch is.
+struct Places {
+    /// The accounts: codes, sessions.
+    id: String,
+    /// The API.
+    helix: String,
+    /// What happens in the channel, as it happens.
+    events: String,
+}
+
+fn places() -> &'static Places {
+    static PLACES: OnceLock<Places> = OnceLock::new();
+    PLACES.get_or_init(|| {
+        // Only while developing: a pretend Twitch («127.0.0.1:8200»). The
+        // published application never sends the session anywhere else.
+        #[cfg(debug_assertions)]
+        if let Ok(server) = std::env::var("SHARKSTREAM_TWITCH") {
+            return Places {
+                id: format!("http://{server}/oauth2"),
+                helix: format!("http://{server}/helix"),
+                events: format!("ws://{server}/ws"),
+            };
+        }
+        Places {
+            id: "https://id.twitch.tv/oauth2".into(),
+            helix: "https://api.twitch.tv/helix".into(),
+            events: "wss://eventsub.wss.twitch.tv/ws".into(),
+        }
+    })
+}
 
 /// What happened with the account.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,6 +89,21 @@ pub enum Event {
     Failed(String),
     /// The stream key, or why it could not be obtained.
     StreamKey(Result<String, String>),
+    /// How the channel is presented, or why it could not be known.
+    Channel(Result<Channel, String>),
+    /// The channel was changed from somewhere else (or by SharkStream).
+    ChannelChanged,
+    /// The change that was asked for was made, or why not.
+    ChannelSaved(Result<Channel, String>),
+    /// The categories found for a text.
+    Categories {
+        query: String,
+        found: Result<Vec<Category>, String>,
+    },
+    /// Whether the activity is being followed.
+    Listening(Listening),
+    /// What has happened in the channel.
+    Activity(Vec<Activity>),
 }
 
 /// The session at Twitch. Never written to the log.
@@ -74,6 +123,8 @@ pub struct Twitch {
     /// Each connection attempt has a number; a newer one (or cancelling)
     /// makes the older one give up.
     attempt: Arc<AtomicU64>,
+    /// Each session has a number: what follows the activity ends with its own.
+    session: Arc<AtomicU64>,
 }
 
 impl Twitch {
@@ -81,7 +132,8 @@ impl Twitch {
     pub fn start() -> Twitch {
         let (sender, events) = channel();
         let twitch =
-            Twitch { sender, events, tokens: Arc::new(Mutex::new(None)), attempt: Arc::new(AtomicU64::new(0)) };
+            Twitch { sender, events, tokens: Arc::default(), attempt: Arc::default(), session: Arc::default() };
+        let session = twitch.session.clone();
         let tokens = twitch.tokens.clone();
         let sender = twitch.sender.clone();
         std::thread::spawn(move || {
@@ -93,7 +145,7 @@ impl Twitch {
             match validate(&saved.access) {
                 Ok(Some(_)) => {}
                 // Expired: renewed.
-                Ok(None) => match refresh_tokens(&tokens) {
+                Ok(None) => match refresh_tokens(&tokens, &saved.access) {
                     Ok(()) => {}
                     Err(Failure::SessionEnded) => {
                         log::warning("La sesión de Twitch caducó: hay que volver a conectar la cuenta");
@@ -110,6 +162,7 @@ impl Twitch {
             }
             log::info(&format!("Cuenta de Twitch: {}", saved.login));
             let _ = sender.send(Event::Connected { login: saved.login });
+            activity::follow(&tokens, &sender, || session.load(Ordering::SeqCst) == 0);
         });
         twitch
     }
@@ -124,6 +177,7 @@ impl Twitch {
     pub fn connect(&self) {
         let attempt = self.attempt.fetch_add(1, Ordering::SeqCst) + 1;
         let current = self.attempt.clone();
+        let session = self.session.clone();
         let tokens = self.tokens.clone();
         let sender = self.sender.clone();
         std::thread::spawn(move || {
@@ -134,7 +188,9 @@ impl Twitch {
                     save_tokens(&new);
                     let login = new.login.clone();
                     *lock(&tokens) = Some(new);
+                    let mine = session.fetch_add(1, Ordering::SeqCst) + 1;
                     let _ = sender.send(Event::Connected { login });
+                    activity::follow(&tokens, &sender, || session.load(Ordering::SeqCst) == mine);
                 }
                 // Cancelled.
                 Ok(None) => {}
@@ -156,6 +212,7 @@ impl Twitch {
     /// Forgets the account here and tells Twitch to end the session.
     pub fn disconnect(&self) {
         self.cancel();
+        self.session.fetch_add(1, Ordering::SeqCst);
         let old = lock(&self.tokens).take();
         forget(&self.tokens);
         log::info("Cuenta de Twitch desconectada");
@@ -163,25 +220,57 @@ impl Twitch {
         if let Some(old) = old {
             std::thread::spawn(move || {
                 // Best effort: if it fails, the session ends by itself.
-                let _ = post_form(REVOKE_URL, &[("client_id", CLIENT_ID), ("token", &old.access)]);
+                let _ =
+                    post_form(&format!("{}/revoke", places().id), &[("client_id", CLIENT_ID), ("token", &old.access)]);
             });
         }
     }
 
     /// Asks for the stream key: an [`Event::StreamKey`] arrives.
     pub fn request_stream_key(&self) {
+        self.ask("No se obtuvo la clave de transmisión", stream_key, Event::StreamKey);
+    }
+
+    /// Asks how the channel is presented: an [`Event::Channel`] arrives.
+    pub fn request_channel(&self) {
+        self.ask("No se leyó la información del canal", channel::load, Event::Channel);
+    }
+
+    /// Changes how the channel is presented: an [`Event::ChannelSaved`] arrives.
+    pub fn save_channel(&self, new: Channel) {
+        let save = move |tokens: &Mutex<Option<Tokens>>| channel::save(tokens, &new).map(|()| new);
+        self.ask("No se cambió la información del canal", save, Event::ChannelSaved);
+    }
+
+    /// Looks for categories (games): an [`Event::Categories`] arrives.
+    pub fn search_categories(&self, query: String) {
+        let text = query.clone();
+        self.ask(
+            "No se pudieron buscar categorías",
+            move |tokens| channel::search(tokens, &text),
+            move |found| Event::Categories { query, found },
+        );
+    }
+
+    /// Asks Twitch for something in the background and tells how it went.
+    fn ask<T>(
+        &self,
+        problem: &'static str,
+        call: impl FnOnce(&Mutex<Option<Tokens>>) -> Result<T, Failure> + Send + 'static,
+        event: impl FnOnce(Result<T, String>) -> Event + Send + 'static,
+    ) {
         let tokens = self.tokens.clone();
         let sender = self.sender.clone();
         std::thread::spawn(move || {
-            let result = stream_key(&tokens);
+            let result = call(&tokens);
             if let Err(error) = &result {
-                log::warning(&format!("No se obtuvo la clave de transmisión: {error}"));
+                log::warning(&format!("{problem}: {error}"));
             }
             if matches!(result, Err(Failure::SessionEnded)) {
                 forget(&tokens);
                 let _ = sender.send(Event::NotConnected);
             }
-            let _ = sender.send(Event::StreamKey(result.map_err(|failure| failure.message())));
+            let _ = sender.send(event(result.map_err(|failure| failure.message())));
         });
     }
 }
@@ -265,14 +354,6 @@ fn post_form(url: &str, form: &[(&str, &str)]) -> Result<Reply, String> {
     reply(agent().post(url).send_form(form.iter().copied()))
 }
 
-fn get(url: &str, headers: &[(&str, &str)]) -> Result<Reply, String> {
-    let mut request = agent().get(url);
-    for (name, value) in headers {
-        request = request.header(*name, *value);
-    }
-    reply(request.call())
-}
-
 /// Why something with the session failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Failure {
@@ -312,10 +393,17 @@ impl std::fmt::Display for Failure {
     }
 }
 
-/// Who the token belongs to: `Ok(Some((login, user_id)))` if it is good,
-/// `Ok(None)` if it expired or was revoked.
-fn validate(access: &str) -> Result<Option<(String, String)>, String> {
-    let reply = get(VALIDATE_URL, &[("Authorization", &format!("OAuth {access}"))])?;
+/// Who a token belongs to and what it allows.
+struct Owner {
+    login: String,
+    user_id: String,
+    scopes: Vec<String>,
+}
+
+/// Who the token belongs to; `Ok(None)` if it expired or was revoked.
+fn validate(access: &str) -> Result<Option<Owner>, String> {
+    let url = format!("{}/validate", places().id);
+    let reply = reply(agent().get(&url).header("Authorization", format!("OAuth {access}")).call())?;
     if reply.status == 401 {
         return Ok(None);
     }
@@ -323,17 +411,27 @@ fn validate(access: &str) -> Result<Option<(String, String)>, String> {
         return Err(format!("estado {}", reply.status));
     }
     match (reply.text("login"), reply.text("user_id")) {
-        (Some(login), Some(user_id)) => Ok(Some((login, user_id))),
+        (Some(login), Some(user_id)) => {
+            let scopes = reply.body.get("scopes").and_then(Value::as_array).into_iter().flatten();
+            let scopes = scopes.filter_map(Value::as_str).map(str::to_string).collect();
+            Ok(Some(Owner { login, user_id, scopes }))
+        }
         _ => Err("respuesta sin usuario".into()),
     }
 }
 
-/// Renews the session with its refresh token (each one works only once: the
-/// new one is saved).
-fn refresh_tokens(tokens: &Mutex<Option<Tokens>>) -> Result<(), Failure> {
+/// Renews the session whose token `expired`, with its refresh token. Each one
+/// works only once, so two threads never do it at a time: the second one finds
+/// the session already renewed.
+fn refresh_tokens(tokens: &Mutex<Option<Tokens>>, expired: &str) -> Result<(), Failure> {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let Some(current) = lock(tokens).clone() else { return Err(Failure::SessionEnded) };
+    if current.access != expired {
+        return Ok(());
+    }
     let reply = post_form(
-        TOKEN_URL,
+        &format!("{}/token", places().id),
         &[("client_id", CLIENT_ID), ("grant_type", "refresh_token"), ("refresh_token", &current.refresh)],
     )
     .map_err(Failure::Network)?;
@@ -345,8 +443,12 @@ fn refresh_tokens(tokens: &Mutex<Option<Tokens>>) -> Result<(), Failure> {
         });
     };
     let renewed = Tokens { access, refresh, ..current };
-    save_tokens(&renewed);
-    *lock(tokens) = Some(renewed);
+    let mut tokens = lock(tokens);
+    // Disconnected, or another account connected, in the meantime: this one is not kept.
+    if tokens.as_ref().is_some_and(|tokens| tokens.access == expired) {
+        save_tokens(&renewed);
+        *tokens = Some(renewed);
+    }
     log::info("Sesión de Twitch renovada");
     Ok(())
 }
@@ -355,32 +457,44 @@ fn refresh_tokens(tokens: &Mutex<Option<Tokens>>) -> Result<(), Failure> {
 fn with_session(
     tokens: &Mutex<Option<Tokens>>,
     call: impl Fn(&Tokens) -> Result<Reply, String>,
-) -> Result<(Tokens, Reply), Failure> {
+) -> Result<Reply, Failure> {
     for first_time in [true, false] {
         let Some(current) = lock(tokens).clone() else { return Err(Failure::SessionEnded) };
         let reply = call(&current).map_err(Failure::Network)?;
         if reply.status != 401 {
-            return Ok((current, reply));
+            return if reply.ok() {
+                Ok(reply)
+            } else {
+                Err(Failure::Refused(reply.text("message").unwrap_or_else(|| format!("estado {}", reply.status))))
+            };
         }
         if first_time {
-            refresh_tokens(tokens)?;
+            refresh_tokens(tokens, &current.access)?;
         }
     }
     Err(Failure::SessionEnded)
 }
 
-fn helix_headers(tokens: &Tokens) -> [(&'static str, String); 2] {
-    [("Authorization", format!("Bearer {}", tokens.access)), ("Client-Id", CLIENT_ID.to_string())]
+/// Reads something of the API. `query` is given the identifier of the user.
+fn helix_get(
+    tokens: &Mutex<Option<Tokens>>,
+    path: &str,
+    query: impl Fn(&str) -> Vec<(&'static str, String)>,
+) -> Result<Reply, Failure> {
+    with_session(tokens, |current| {
+        let request = agent().get(format!("{}/{path}", places().helix)).query_pairs(query(&current.user_id));
+        reply(signed(request, current).call())
+    })
+}
+
+/// A request with what the API wants to know: who asks.
+fn signed<Any>(request: ureq::RequestBuilder<Any>, tokens: &Tokens) -> ureq::RequestBuilder<Any> {
+    request.header("Authorization", format!("Bearer {}", tokens.access)).header("Client-Id", CLIENT_ID)
 }
 
 fn stream_key(tokens: &Mutex<Option<Tokens>>) -> Result<String, Failure> {
-    let (_, reply) = with_session(tokens, |current| {
-        let headers = helix_headers(current);
-        let headers: Vec<(&str, &str)> = headers.iter().map(|(name, value)| (*name, value.as_str())).collect();
-        get(&format!("{STREAM_KEY_URL}?broadcaster_id={}", current.user_id), &headers)
-    })?;
-    parse_stream_key(&reply.body)
-        .ok_or_else(|| Failure::Refused(reply.text("message").unwrap_or_else(|| format!("estado {}", reply.status))))
+    let reply = helix_get(tokens, "streams/key", |user| vec![("broadcaster_id", user.to_string())])?;
+    parse_stream_key(&reply.body).ok_or_else(|| Failure::Refused("respuesta sin clave".into()))
 }
 
 fn parse_stream_key(body: &Value) -> Option<String> {
@@ -456,7 +570,8 @@ fn device_flow(sender: &Sender<Event>, still_wanted: impl Fn() -> bool) -> Resul
         )
         .to_string()
     };
-    let reply = post_form(DEVICE_URL, &[("client_id", CLIENT_ID), ("scopes", SCOPES)]).map_err(network)?;
+    let reply = post_form(&format!("{}/device", places().id), &[("client_id", CLIENT_ID), ("scopes", SCOPES)])
+        .map_err(network)?;
     let Some(device) = parse_device_code(&reply.body) else {
         let reason = reply.text("message").unwrap_or_else(|| format!("estado {}", reply.status));
         return Err(trf("Twitch no dio un código: {}", "Twitch gave no code: {}", &[&reason]));
@@ -478,7 +593,7 @@ fn device_flow(sender: &Sender<Event>, still_wanted: impl Fn() -> bool) -> Resul
             return Err(expired_message());
         }
         let reply = post_form(
-            TOKEN_URL,
+            &format!("{}/token", places().id),
             &[
                 ("client_id", CLIENT_ID),
                 ("scopes", SCOPES),
@@ -489,10 +604,10 @@ fn device_flow(sender: &Sender<Event>, still_wanted: impl Fn() -> bool) -> Resul
         .map_err(network)?;
         match parse_poll(reply.status, &reply.body) {
             Poll::Approved { access, refresh } => {
-                let (login, user_id) = validate(&access).map_err(network)?.ok_or_else(|| {
+                let owner = validate(&access).map_err(network)?.ok_or_else(|| {
                     tr("Twitch no aceptó la sesión nueva.", "Twitch did not accept the new session.").to_string()
                 })?;
-                return Ok(Some(Tokens { access, refresh, login, user_id }));
+                return Ok(Some(Tokens { access, refresh, login: owner.login, user_id: owner.user_id }));
             }
             Poll::Waiting => {}
             Poll::SlowDown => interval += 5,
