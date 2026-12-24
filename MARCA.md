@@ -26,7 +26,7 @@ Para pedir permiso, abre un *issue* en <https://github.com/KyoSharkCode/SharkStr
 
 ## Componentes de otros autores
 
-El motor de SharkStream es libobs, el motor de OBS Studio. «OBS» y su logotipo son marcas
+SharkStream está basada en libobs, el motor de OBS Studio. «OBS» y su logotipo son marcas
 del OBS Project: SharkStream no las usa en su nombre ni en su imagen, no forma parte de
 OBS Studio y no está respaldado por el OBS Project. El motor se menciona solo para dar el
 crédito que le corresponde.

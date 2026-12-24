@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SharkStream · Descargar</title>
-<meta name="description" content="SharkStream: transmite en directo y graba en Windows, pensada para VTubers. Horizontal y vertical a la vez, tu avatar por Spout2 y Twitch integrado. Gratis y de código abierto.">
+<meta name="description" content="SharkStream: programa gratuito de directos y grabación para Windows, pensado para VTubers: horizontal y vertical a la vez, tu avatar por Spout2 y Twitch integrado.">
 <link rel="icon" href="icono.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -86,37 +86,33 @@
   .nota { background: rgba(43, 47, 122, .55); border: 2px solid var(--indigo); border-radius: 18px;
     padding: 18px 22px; font-size: 14px; line-height: 1.6; color: var(--espuma); }
   .nota b { color: var(--perla); }
-  .nota a { color: var(--bioluz); }
+  .nota a:not(.boton) { color: var(--bioluz); }
   .novedades { margin-top: 22px; font-size: 14px; line-height: 1.6; color: var(--espuma); }
-  .novedades h3 { font-family: "Fredoka", sans-serif; font-weight: 700; color: var(--perla); margin: 10px 0 4px; font-size: 16px; }
+  .novedades h1, .novedades h2, .novedades h3 { all: unset; display: block; font-family: "Fredoka", sans-serif;
+    font-weight: 700; color: var(--perla); margin: 10px 0 4px; font-size: 16px; }
   .capturas { display: grid; gap: 26px; }
   .capturas img { width: 100%; border-radius: 18px;
     box-shadow: 0 0 0 4px #fff, 0 0 0 8px var(--abisal), 0 8px 0 8px var(--abisal); }
-  .requisitos, .pasos { margin: 0; padding-left: 20px; }
-  /* La familia Shark */
-  .familia-enlace { display: flex; justify-content: center; margin: 18px 0 0; }
-  .familia-enlace a { display: inline-flex; align-items: center; gap: 10px; text-decoration: none;
-    font-family: "Fredoka", sans-serif; font-weight: 600; font-size: 15px; color: var(--perla);
-    background: rgba(43, 47, 122, .7); border: 2px solid var(--oro); border-radius: 999px; padding: 6px 16px 6px 8px; }
-  .familia-enlace a:hover { background: rgba(43, 47, 122, .95); }
-  .familia-enlace img { width: 28px; height: 28px; border-radius: 8px; }
-  .apps { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 26px; }
-  .app { display: block; text-decoration: none; background: var(--pegatina); border-radius: 22px; padding: 20px;
-    box-shadow: 0 0 0 4px #fff, 0 0 0 8px var(--abisal), 0 8px 0 8px var(--abisal);
-    transition: transform .2s cubic-bezier(.34, 1.56, .64, 1); }
-  a.app:hover { transform: translateY(-3px) rotate(-1deg); }
-  .app.principal { grid-column: 1 / -1; box-shadow: 0 0 0 4px var(--oro), 0 0 0 8px var(--abisal), 0 8px 0 8px var(--abisal); }
-  .app-cabecera { display: flex; align-items: center; gap: 14px; margin-bottom: 10px; }
-  .app-cabecera img { width: 56px; height: 56px; border-radius: 14px; flex: none; }
-  .app h3 { font-family: "Fredoka", sans-serif; font-weight: 700; margin: 0; font-size: 22px; color: var(--perla); }
-  .app .tipo { font-family: "Chakra Petch", sans-serif; font-weight: 700; font-size: 11px; letter-spacing: 1.5px;
-    text-transform: uppercase; color: var(--bioluz); }
-  .app.principal .tipo { color: var(--oro); }
-  .app p { margin: 0; font-size: 14px; line-height: 1.5; color: var(--espuma); }
-  .app .ir { display: inline-block; margin-top: 10px; font-size: 14px; color: var(--bioluz); }
+  .requisitos { margin: 0; padding-left: 20px; }
+  .rejilla.ruta { grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 22px; }
+  .burbuja { background: rgba(43, 47, 122, .55); border: 2px solid var(--indigo); border-radius: 20px;
+    padding: 16px 18px; }
+  .burbuja h3 { font-family: "Fredoka", sans-serif; font-weight: 700; font-size: 17px; margin: 0 0 4px; }
+  .burbuja p { margin: 0; font-size: 14px; line-height: 1.5; color: var(--espuma); }
   .apoyo { text-align: center; }
   .apoyo p { color: var(--espuma); font-size: 15px; margin: 0 0 22px; }
   .boton.oro { background: var(--oro); }
+  .boton.lavanda { background: var(--lavanda); }
+  .boton.espuma { background: var(--espuma); }
+  /* Botones pequeños del pie (¿Algo falla?, Licencias, Marca): la misma pegatina, en chico */
+  .boton.pequeno { font-size: 15px; padding: 9px 16px; gap: 8px; border-radius: 14px;
+    box-shadow: 0 0 0 3px #fff, 0 0 0 6px var(--abisal), 0 5px 0 6px var(--abisal); }
+  .boton.pequeno svg { width: 18px; height: 18px; }
+  .botones-pie { display: flex; flex-wrap: wrap; justify-content: center; gap: 20px; margin: 14px 0 22px; }
+  .botones-pie .boton:nth-child(odd):hover { transform: translateY(-3px) rotate(1deg); }
+  .suite { text-align: center; }
+  .suite p { margin: 0 0 22px; }
+  .suite .enlace { display: block; margin-top: 22px; }
   footer { text-align: center; margin-top: 56px; font-size: 13px; line-height: 1.7; color: var(--espuma); }
   footer a { color: var(--bioluz); }
   .legal { max-width: 640px; margin: 10px auto 0; font-size: 12px; opacity: .85; }
@@ -131,7 +127,7 @@
     <path d="M0 60 Q90 30 180 60 T360 60 T540 60 T720 60 T900 60 T1080 60 T1260 60 T1440 60 V120 H0Z" fill="#2B2F7A"/>
   </svg>
   <svg class="aleta-nada" viewBox="0 0 24 24" aria-hidden="true">
-    <path d="M3 18c4-1 7-6 9-14 1 6 4 11 9 14z" fill="#3A7BD5" stroke="#0A1030" stroke-width="1.6" stroke-linejoin="round"/>
+    <path d="M2.75 18.76C7.79 17.56 14.75 12.28 21.23 3.4C18.35 7.96 16.91 13.48 18.83 18.76Z" fill="#3A7BD5" stroke="#0A1030" stroke-width="1.6" stroke-linejoin="round"/>
   </svg>
   <svg viewBox="0 0 1440 120" preserveAspectRatio="none" aria-hidden="true">
     <path d="M0 70 Q90 40 180 70 T360 70 T540 70 T720 70 T900 70 T1080 70 T1260 70 T1440 70 V120 H0Z"
@@ -146,10 +142,7 @@
     <img src="icono.png" alt="">
     <h1>SharkStream</h1>
   </div>
-  <div class="familia-enlace">
-    <a href="https://kyosharkcode.github.io/SharkTools/"><img src="sharktools.png" alt="">Parte de SharkTools, la familia de apps Shark</a>
-  </div>
-  <p class="lema">Transmite y graba en horizontal y vertical a la vez, con tu avatar por Spout2 y Twitch integrado. Gratis para Windows 🦈</p>
+  <p class="lema">Directos y grabaciones para VTubers, en horizontal y vertical a la vez, gratis para Windows 🦈📡</p>
 
   <section class="tarjeta">
     <div class="descarga">
@@ -167,17 +160,31 @@
       <span id="portable">¿Prefieres sin instalar? <a id="zip" href="https://github.com/KyoSharkCode/SharkStream/releases/latest">Versión portable (.zip)</a> · </span>
       <a href="https://github.com/KyoSharkCode/SharkStream/releases">Todas las versiones</a>
     </div>
+    <div class="secundario">
+      🧰 ¿Quieres todas las apps Shark? Instálalas juntas con <a href="https://kyosharkcode.github.io/SharkTools/">SharkTools</a>.
+    </div>
     <div class="novedades" id="novedades"></div>
   </section>
 
-  <h2>¿Qué hace SharkStream? ✨</h2>
+  <h2>¿Qué trae? ✨</h2>
   <div class="rejilla">
     <div class="funcion"><h3>Horizontal y vertical a la vez</h3><p>Una sola lista de escenas y fuentes: cada fuente se enciende en el lienzo horizontal, en el vertical o en los dos, y tiene su propio sitio en cada uno.</p></div>
-    <div class="funcion"><h3>Tu avatar por Spout2</h3><p>Trae a tu avatar de VSeeFace, Warudo o VNyan directamente desde la tarjeta gráfica, con fondo transparente y sin capturar ventanas.</p></div>
+    <div class="funcion"><h3>Tu avatar por Spout2</h3><p>Tu avatar llega directo desde su programa por la tarjeta gráfica, con fondo transparente y sin capturar ventanas.</p></div>
     <div class="funcion"><h3>Twitch integrado</h3><p>Conecta tu cuenta con un código y transmite sin copiar ni pegar la clave. La sesión se guarda cifrada con tu cuenta de Windows.</p></div>
     <div class="funcion"><h3>Graba con la gráfica</h3><p>NVENC, AMF o QuickSync, en MP4 que sigue siendo legible aunque se vaya la luz. Eliges qué lienzo grabar.</p></div>
     <div class="funcion"><h3>Fuentes de siempre</h3><p>Pantalla, ventana, juego, cámara e imagen. Muévelas y cambia su tamaño con el ratón, y gíralas o voltéalas con un clic derecho.</p></div>
-    <div class="funcion"><h3>Ligera y sin cuentas</h3><p>Interfaz nativa, sin navegador por dentro. Sin publicidad ni telemetría. En español y en inglés.</p></div>
+    <div class="funcion"><h3>Tus overlays</h3><p>Pega el enlace de tus alertas, tu chat o tus metas y aparecen con su fondo transparente, donde tú quieras.</p></div>
+    <div class="funcion"><h3>Transiciones con estilo</h3><p>Corte, desvanecido o stinger: tu propio video con transparencia mientras cambia la escena, distinto para cada lienzo si quieres.</p></div>
+    <div class="funcion"><h3>Ligera y tuya</h3><p>Una ventana nativa que deja la potencia para tu juego. Sin publicidad ni telemetría, en español y en inglés.</p></div>
+  </div>
+
+  <h2>¿Qué viene? 🗺️</h2>
+  <div class="rejilla ruta">
+    <div class="burbuja"><h3>Directo vertical a la vez</h3><p>Transmitir los dos lienzos al mismo tiempo, cada uno a su sitio.</p></div>
+    <div class="burbuja"><h3>Cámara virtual</h3><p>Tu escena como cámara en tus llamadas, en horizontal o en vertical.</p></div>
+    <div class="burbuja"><h3>Mezclador completo</h3><p>Más sonidos, pistas separadas y el audio de tu VOD de Twitch aparte.</p></div>
+    <div class="burbuja"><h3>Twitch desde la app</h3><p>Título, categoría, chat y actividad sin salir de SharkStream.</p></div>
+    <div class="burbuja"><h3>Más para tus escenas</h3><p>Filtros, textos y videos como fuentes.</p></div>
   </div>
 
   <!-- Capturas: añadir las imágenes en web/capturas/ y quitar «hidden». -->
@@ -187,41 +194,6 @@
       <!-- <img src="capturas/ventana.png" alt="La ventana de SharkStream con sus dos lienzos"> -->
     </div>
   </section>
-
-  <h2>La familia Shark 🦈</h2>
-  <div class="apps">
-    <a class="app principal" href="https://kyosharkcode.github.io/SharkTools/">
-      <div class="app-cabecera"><img src="sharktools.png" alt="">
-        <div><span class="tipo">Todas las apps Shark</span><h3>SharkTools</h3></div></div>
-      <p>SharkStream es parte de SharkTools, la familia de herramientas Shark para creadoras y creadores de contenido.
-        SharkTools reúne todas las apps en un solo sitio: las instala, las abre y las mantiene al día.
-        Pronto también podrás instalar SharkStream desde ahí.</p>
-      <span class="ir">Conocer SharkTools →</span>
-    </a>
-    <a class="app" href="https://kyosharkcode.github.io/SharkCut/">
-      <div class="app-cabecera"><img src="sharkcut.png" alt="">
-        <div><span class="tipo">Video</span><h3>SharkCut</h3></div></div>
-      <p>Edita VODs largos de stream y saca de ellos clips y shorts: subtítulos automáticos, transiciones con sonido, keyframes y exportación por la GPU.</p>
-      <span class="ir">Conocer SharkCut →</span>
-    </a>
-    <a class="app" href="https://kyosharkcode.github.io/SharkPaint/">
-      <div class="app-cabecera"><img src="sharkpaint.png" alt="">
-        <div><span class="tipo">Dibujo</span><h3>SharkPaint</h3></div></div>
-      <p>Pinta con pinceles sensibles a la presión, capas, máscaras y mezcla de color. Abre y exporta documentos .psd e importa pinceles .abr.</p>
-      <span class="ir">Conocer SharkPaint →</span>
-    </a>
-  </div>
-
-  <h2>Cómo empezar 🚀</h2>
-  <div class="nota">
-    <ol class="pasos">
-      <li>Descarga el instalador y ábrelo. No pide permiso de administrador, salvo si tu PC necesita el
-        <b>Visual C++ Redistributable</b> de Microsoft: entonces lo instala también.</li>
-      <li>Abre <b>SharkStream</b> desde el menú Inicio (o desde el escritorio, si creaste el acceso directo).</li>
-      <li>En <b>Ajustes</b> (la ruedita de abajo a la izquierda) elige tus dispositivos de sonido y conecta tu cuenta de Twitch.</li>
-      <li>Añade tus fuentes con el <b>+</b> y colócalas en cada lienzo arrastrándolas.</li>
-    </ol>
-  </div>
 
   <h2>Requisitos 🖥️</h2>
   <div class="nota">
@@ -233,47 +205,58 @@
     </ul>
   </div>
 
-  <h2>Antes de abrirla 💙</h2>
+  <h2>Antes de instalar 💙</h2>
   <div class="nota">
     <b>Windows puede avisar</b> («Windows protegió tu PC») porque SharkStream aún no tiene firma digital:
     pulsa <b>Más información → Ejecutar de todas formas</b>.<br>
-    Es una <b>versión temprana</b>: si algo falla, el botón <b>Registro</b> de abajo a la izquierda abre el archivo
+    <b>No pide permiso de administrador,</b> salvo si a tu PC le falta el Visual C++ Redistributable: entonces lo instala también.<br>
+    <b>Está en acceso anticipado</b>: si algo falla, el botón <b>Registro</b> de abajo a la izquierda abre el archivo
     que cuenta qué pasó; adjúntalo cuando nos lo cuentes.<br>
-    Es software libre: <a href="https://github.com/KyoSharkCode/SharkStream">código en GitHub</a>, bajo la licencia GPL 3.0.
+    Es software libre: <a href="https://github.com/KyoSharkCode/SharkStream">código en GitHub</a>, y las licencias
+    de sus componentes van en la carpeta <i>licenses</i>.
   </div>
 
-  <h2>¿Quién es KyoSumi? 🦈</h2>
-  <div class="nota">
-    Soy <b>Kyo Sumi</b>, una tiburoncita VTuber 🦈 que hace directos en Twitch y Kick como <b>KyoSumiVT</b>, además de
-    videos para YouTube y TikTok. SharkStream nació de lo que yo misma necesitaba para mis directos: transmitir en
-    horizontal y vertical a la vez sin duplicar escenas, y traer a mi avatar sin complicaciones. Es una más de la
-    familia de herramientas Shark, junto a SharkCut y SharkPaint, todas reunidas en
-    <a href="https://kyosharkcode.github.io/SharkTools/">SharkTools</a>.<br><br>
-    <b>No soy desarrolladora</b>: ideo, diseño y pruebo mis apps, y están hechas con inteligencia artificial, con la
-    ayuda de Zoe (Claude, de Anthropic). El código es abierto: puedes revisarlo y, si algo falla, contármelo.
-    ¡Bienvenid@ a la manada! 💙
+  <h2>Todas las apps Shark 🧰</h2>
+  <div class="nota suite">
+    <p><b>SharkTools</b> reúne todas las apps Shark en un solo sitio: instala SharkStream y las demás
+      con un clic y tenlas siempre al día. Gratis para Windows, sin cuentas ni datos.</p>
+    <a class="boton" href="https://kyosharkcode.github.io/SharkTools/">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#0A1030" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h16v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1zM9 8V5h6v3M4 13h16"/></svg>
+      <span>Conocer SharkTools</span>
+    </a>
+    <span class="enlace">Software libre: <a href="https://github.com/KyoSharkCode/SharkTools">código en GitHub</a></span>
   </div>
 
   <!-- Se muestra solo si ENLACE_KOFI (en el script de abajo) tiene una dirección. -->
   <section class="apoyo" id="apoyo" hidden>
     <h2>Apoya SharkStream 💛</h2>
-    <p>SharkStream es gratis y siempre lo será. Si te ayuda en tus directos, puedes invitarme a un café.</p>
+    <p>SharkStream es gratis y siempre lo será. Si te ayuda en tus directos, puedes invitarme a un café en Ko-fi.</p>
     <a class="boton oro" id="botonKofi" href="#" target="_blank" rel="noopener">
       <svg viewBox="0 0 24 24" fill="none" stroke="#0A1030" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.5-7 10-7 10z"/></svg>
-      <span>Apoya SharkStream</span>
+      <span>Apoyar en Ko-fi</span>
     </a>
   </section>
 
   <footer>
-    Hecho con 💙 por <b>@KyoSumiVT</b> · <a href="https://github.com/KyoSharkCode/SharkStream/issues">¿Algo falla? Cuéntanoslo</a><br>
-    Parte de <a href="https://kyosharkcode.github.io/SharkTools/">SharkTools</a>, la familia de apps Shark ·
-    <a href="https://github.com/KyoSharkCode/SharkStream/blob/main/LICENSE">Licencia</a> ·
-    <a href="https://github.com/KyoSharkCode/SharkStream/blob/main/MARCA.md">Marca</a>
+    Hecho con 💙 por <b>@KyoSumiVT</b>
+    <div class="botones-pie">
+      <a class="boton pequeno" href="https://github.com/KyoSharkCode/SharkStream/issues">
+        <svg viewBox="0 0 24 24" fill="none" stroke="#0A1030" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-8l-5 4v-4H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM12 8v3M12 13.5v.01"/></svg>
+        <span>¿Algo falla? Cuéntanoslo</span>
+      </a>
+      <a class="boton pequeno lavanda" href="https://github.com/KyoSharkCode/SharkStream/blob/main/licenses/LEEME.md">
+        <svg viewBox="0 0 24 24" fill="none" stroke="#0A1030" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8zM14 3v5h5M9 13h6M9 17h6"/></svg>
+        <span>Licencias</span>
+      </a>
+      <a class="boton pequeno espuma" href="https://github.com/KyoSharkCode/SharkStream/blob/main/MARCA.md">
+        <svg viewBox="0 0 24 24" fill="#0A1030" stroke="none" aria-hidden="true"><path d="M2.75 18.76C7.79 17.56 14.75 12.28 21.23 3.4C18.35 7.96 16.91 13.48 18.83 18.76Z"/></svg>
+        <span>Marca</span>
+      </a>
+    </div>
+    <a href="privacidad.html">Privacidad</a> · <a href="firma.html">Firma del código</a>
     <p class="legal">© 2026 KyoSumiVT. SharkStream es software libre bajo la licencia GPL 3.0.
       El nombre «SharkStream», el logotipo y el icono no están cubiertos por esa licencia:
-      una versión modificada debe llevar otro nombre y otro icono.
-      Su motor es libobs, el motor de OBS Studio (GPL 2.0 o posterior), obra de Lain Bailey y las personas que
-      contribuyen a OBS Studio. SharkStream no forma parte de OBS Studio ni está respaldado por el OBS Project.</p>
+      una versión modificada debe llevar otro nombre y otro icono.</p>
   </footer>
 </main>
 
@@ -307,7 +290,7 @@
   // Markdown sencillo de las novedades (títulos, listas, negritas).
   function markdown(md) {
     return md.split(/\r?\n/).map((linea) => {
-      let l = textoSeguro(linea).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+      let l = textoSeguro(linea).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`(.+?)`/g, "<code>$1</code>");
       if (/^#+\s/.test(l)) return "<h3>" + l.replace(/^#+\s/, "") + "</h3>";
       if (/^[-*]\s/.test(l)) return "• " + l.replace(/^[-*]\s/, "") + "<br>";
       return l ? l + "<br>" : "";

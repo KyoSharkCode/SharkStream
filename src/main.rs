@@ -27,8 +27,20 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
+    #[cfg(windows)]
+    identify();
+
+    // Before anything is read or written there, the log included.
+    let moved = paths::prepare_data_dir();
     log::start(&paths::log_file());
     log::info(&format!("SharkStream {}", app::VERSION));
+    match moved {
+        paths::DataMove::None => {}
+        paths::DataMove::Moved => log::info("Los datos de la versión anterior se copiaron a la carpeta nueva"),
+        paths::DataMove::Failed(error) => {
+            log::warning(&format!("Los datos siguen en la carpeta de antes: no se pudieron copiar ({error})"))
+        }
+    }
     std::panic::set_hook(Box::new(|panic| log::error(&format!("Fallo interno: {panic}"))));
     i18n::set_language(i18n::system_language());
 
@@ -61,6 +73,15 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Tells Windows which application this is, as its shortcuts do: that way its
+/// window and its pinned shortcut are one in the taskbar.
+#[cfg(windows)]
+fn identify() {
+    let id: Vec<u16> = "KyoSumiVT.SharkStream".encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: `id` is a text ended in zero that lives during the call.
+    unsafe { windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(id.as_ptr()) };
 }
 
 fn test_engine() -> ExitCode {

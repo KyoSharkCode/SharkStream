@@ -3,11 +3,14 @@ name: Compilación
 on:
   push:
     branches: [main, "claude/**"]
+    # A vX.Y.Z tag publishes that version (GitHub Releases): installer, .zip and the source
+    # code of the engine, with docs/novedades/X.Y.Z.md as its text.
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
-  # Al publicar una versión en GitHub Releases, se compila y se le adjunta el .zip.
-  release:
-    types: [published]
+
+env:
+  PUBLICAR: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
 
 jobs:
   # Las pruebas de lo que no toca el motor (textos, carpetas, registro) no
@@ -18,9 +21,31 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - uses: Swatinem/rust-cache@v2
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
       - name: Tests
         run: cargo test
+
+  # The source code of the engine and of its GPL and LGPL pieces, which goes with each version
+  # (licenses/LEEME.md). It is gathered in every build, to know in time if something is missing.
+  fuentes:
+    name: Código fuente del motor
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reunir
+        run: |
+          version="$(sed -nE 's/^version *= *"([^"]+)"/\1/p' Cargo.toml | head -1)"
+          tools/fuentes.sh "$version" dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SharkStream-codigo-fuente-del-motor
+          path: dist/*.tar
+          if-no-files-found: error
+          compression-level: 0
 
   # El motor: libobs y sus módulos, sin la interfaz de OBS. Tarda, así que el
   # resultado se guarda y solo se vuelve a compilar si cambia algo de motor/.
@@ -88,6 +113,11 @@ jobs:
     env:
       # Sin el motor compilado, que la compilación falle en vez de dar un programa a medias.
       SHARKSTREAM_EXIGIR_MOTOR: "1"
+      # Signing with SignPath (docs/FIRMA.md): only when these variables of the repository and
+      # the secret SIGNPATH_API_TOKEN are set.
+      SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+      SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+      SIGNPATH_POLICY_SLUG: ${{ vars.SIGNPATH_POLICY_SLUG }}
     steps:
       # Del motor solo hacen falta sus cabeceras: sin los submódulos del propio OBS.
       - uses: actions/checkout@v4
@@ -95,6 +125,29 @@ jobs:
           submodules: true
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about
+
+      # Versión del proyecto (Cargo.toml), con su «-dev» si lo lleva. Al publicar, su
+      # etiqueta debe coincidir con ella (así no se publica una «-dev») y sus novedades
+      # deben estar escritas.
+      - name: Versión
+        id: version
+        shell: pwsh
+        run: |
+          $linea = Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(\d+\.\d+\.\d+[^"]*)"' | Select-Object -First 1
+          $version = $linea.Matches[0].Groups[1].Value
+          if ($env:PUBLICAR -eq 'true') {
+            if ($version -like '*-*') { throw "La versión del proyecto ($version) todavía no es para publicar" }
+            if ("${{ github.ref_name }}" -ne "v$version") {
+              throw "La etiqueta ${{ github.ref_name }} no coincide con la versión del proyecto ($version)"
+            }
+            if (-not (Test-Path "docs/novedades/$version.md")) {
+              throw "Falta docs/novedades/$version.md con las novedades de la versión"
+            }
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
 
       - name: Bajar el motor
         uses: actions/download-artifact@v4
@@ -117,7 +170,15 @@ jobs:
           New-Item -ItemType Directory -Force $destino | Out-Null
           Copy-Item motor\salida\bin, motor\salida\core, motor\salida\data $destino -Recurse
           Copy-Item target\release\SharkStream.exe "$destino\bin\64bit\"
-          Copy-Item LICENSE, MARCA.md, motor\salida\LICENCIA-OBS.txt, motor\salida\AUTORES-OBS.txt, motor\salida\VERSION-MOTOR.txt $destino
+          Copy-Item LICENSE, MARCA.md, PRIVACIDAD.md $destino
+          Copy-Item licenses $destino -Recurse
+          Copy-Item LICENSE "$destino\licenses\GPL-3.0.txt"
+          Copy-Item motor\salida\VERSION-MOTOR.txt "$destino\licenses\motor\VERSION.txt"
+          if (Test-Path motor\salida\CREDITOS-CEF.html) {
+            Copy-Item motor\salida\CREDITOS-CEF.html "$destino\licenses\motor\CEF-creditos.html"
+          }
+          cargo about generate --fail tools\licencias\crates.hbs -o "$destino\licenses\crates-rust.html"
+          if ($LASTEXITCODE -ne 0) { throw "No se pudieron reunir las licencias de las bibliotecas de Rust" }
 
       # Arranca el motor de verdad, sin ventana, y lo cierra. El servidor no
       # tiene tarjeta gráfica ni monitor: basta con que el motor arranque.
@@ -130,24 +191,35 @@ jobs:
           if ($proceso.ExitCode -ne 0) { throw "La prueba del motor terminó con el código $($proceso.ExitCode)" }
 
       - name: Subir la aplicación
+        id: ejecutable
         uses: actions/upload-artifact@v4
         with:
           name: SharkStream-windows-x64
           path: dist/SharkStream
           if-no-files-found: error
 
-      # Versión del proyecto (Cargo.toml), con su «-dev» si lo lleva. Al publicar una
-      # versión, su etiqueta debe coincidir con ella (así no se publica una «-dev»).
-      - name: Versión
-        id: version
+      # Only when publishing and with SignPath set up: signs SharkStream.exe and replaces the
+      # folder with the signed one (it goes into the installer and the .zip).
+      - name: Firmar el ejecutable
+        id: firma-ejecutable
+        if: env.PUBLICAR == 'true' && env.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ env.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ env.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ env.SIGNPATH_POLICY_SLUG }}
+          artifact-configuration-slug: ejecutable
+          github-artifact-id: ${{ steps.ejecutable.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: dist/SharkStream-firmado
+
+      - name: Usar el ejecutable firmado
+        if: steps.firma-ejecutable.outcome == 'success'
         shell: pwsh
         run: |
-          $linea = Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(\d+\.\d+\.\d+[^"]*)"' | Select-Object -First 1
-          $version = $linea.Matches[0].Groups[1].Value
-          if ("${{ github.event_name }}" -eq "release" -and "${{ github.event.release.tag_name }}" -ne "v$version") {
-            throw "La etiqueta ${{ github.event.release.tag_name }} no coincide con la versión del proyecto ($version)"
-          }
-          "version=$version" >> $env:GITHUB_OUTPUT
+          Remove-Item -Recurse -Force dist\SharkStream
+          Move-Item dist\SharkStream-firmado dist\SharkStream
 
       # El instalador (Inno Setup), con el Visual C++ Redistributable de Microsoft dentro
       # para los PC que no lo tengan.
@@ -166,40 +238,73 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup falló ($LASTEXITCODE)" }
 
       - name: Subir el instalador
+        id: instalador
         uses: actions/upload-artifact@v4
         with:
           name: SharkStream-instalador
           path: dist/SharkStream-*-Setup.exe
           if-no-files-found: error
 
-  # Al publicar una versión: su instalador y la carpeta de la aplicación, comprimida,
-  # se adjuntan a ella.
-  adjuntar:
-    name: Adjuntar a la versión
-    if: github.event_name == 'release'
-    needs: aplicacion
+      - name: Firmar el instalador
+        id: firma-instalador
+        if: env.PUBLICAR == 'true' && env.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ env.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ env.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ env.SIGNPATH_POLICY_SLUG }}
+          artifact-configuration-slug: instalador
+          github-artifact-id: ${{ steps.instalador.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: dist/instalador-firmado
+
+      - name: Usar el instalador firmado
+        if: steps.firma-instalador.outcome == 'success'
+        shell: pwsh
+        run: Move-Item -Force dist\instalador-firmado\SharkStream-*-Setup.exe dist\
+
+      # What goes with the version, for the job that publishes it.
+      - name: Preparar la versión
+        if: env.PUBLICAR == 'true'
+        shell: pwsh
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          New-Item -ItemType Directory -Force dist\publicar | Out-Null
+          Copy-Item "dist\SharkStream-$version-Setup.exe" dist\publicar
+          Compress-Archive -Path dist\SharkStream -DestinationPath "dist\publicar\SharkStream-$version-Windows.zip"
+
+      - name: Subir la versión
+        if: env.PUBLICAR == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: SharkStream-version
+          path: dist/publicar
+          if-no-files-found: error
+          compression-level: 0
+
+  # Only with a vX.Y.Z tag: the version in GitHub Releases, «SharkStream X.Y.Z», with its notes
+  # (docs/novedades/X.Y.Z.md), its installer, its .zip and the source code of the engine.
+  publicar:
+    name: Publicar la versión
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, fuentes, aplicacion]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
-      - name: Bajar la aplicación
-        uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
         with:
-          name: SharkStream-windows-x64
-          path: SharkStream
-
-      - name: Bajar el instalador
-        uses: actions/download-artifact@v4
+          pattern: "{SharkStream-version,SharkStream-codigo-fuente-del-motor}"
+          path: publicar
+          merge-multiple: true
+      - name: Nombre
+        id: version
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+      - uses: softprops/action-gh-release@v2
         with:
-          name: SharkStream-instalador
-          path: instalador
-
-      - name: Comprimir y adjuntar
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ETIQUETA: ${{ github.event.release.tag_name }}
-        run: |
-          version="${ETIQUETA#v}"
-          archivo="SharkStream-${version}-windows-x64.zip"
-          zip -qr "$archivo" SharkStream
-          gh release upload "$ETIQUETA" "$archivo" instalador/SharkStream-*-Setup.exe --clobber --repo "$GITHUB_REPOSITORY"
+          name: SharkStream ${{ steps.version.outputs.version }}
+          body_path: docs/novedades/${{ steps.version.outputs.version }}.md
+          files: publicar/*
+          fail_on_unmatched_files: true

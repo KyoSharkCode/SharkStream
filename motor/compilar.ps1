@@ -151,6 +151,17 @@ if (Test-Path $obsConfig) {
 # Los textos legales del motor viajan con él.
 Copy-Item (Join-Path $obs 'COPYING') (Join-Path $Salida 'LICENCIA-OBS.txt')
 Copy-Item (Join-Path $obs 'AUTHORS') (Join-Path $Salida 'AUTORES-OBS.txt')
+
+# The list of what the embedded browser (Chromium) includes, with its licenses. Its own
+# license is in licenses/motor/CEF-BSD.txt.
+$cef = Get-ChildItem (Join-Path $obs '.deps') -Directory |
+    Where-Object { $_.Name -like 'cef_binary_*' } | Select-Object -First 1
+if (-not $cef) { throw 'No se encontró el navegador en las dependencias descargadas (.deps/cef_binary_*)' }
+Write-Host "Navegador: $((Get-ChildItem $cef.FullName).Name -join ', ')"
+$creditos = Get-ChildItem $cef.FullName -Recurse -Filter 'CREDITS.html' | Select-Object -First 1
+if ($creditos) { Copy-Item $creditos.FullName (Join-Path $Salida 'CREDITOS-CEF.html') }
+else { Write-Warning 'El paquete del navegador no trae CREDITS.html' }
+
 Set-Content (Join-Path $Salida 'VERSION-MOTOR.txt') "OBS Studio $version ($(git -C $obs rev-parse HEAD))"
 
 # Comprobación: que esté lo imprescindible, esté donde esté.

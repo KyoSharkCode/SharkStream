@@ -35,6 +35,8 @@ AppPublisherURL=https://kyosharkcode.github.io/SharkStream/
 AppSupportURL=https://github.com/KyoSharkCode/SharkStream/issues
 AppUpdatesURL=https://kyosharkcode.github.io/SharkStream/
 DefaultDirName={autopf}\SharkStream
+; Every Shark app goes into the "SharkApps" folder of the Start menu.
+DefaultGroupName=SharkApps
 DisableProgramGroupPage=yes
 DisableDirPage=auto
 PrivilegesRequired=lowest
@@ -70,14 +72,22 @@ en.InstalandoVC=Installing the Microsoft Visual C++ Redistributable…
 [Tasks]
 Name: "escritorio"; Description: "{cm:Escritorio}"; GroupDescription: "{cm:Accesos}"; Flags: unchecked
 
+[InstallDelete]
+; Versions before 0.1.3 left a loose shortcut in the Start menu: it now lives in SharkApps.
+Type: files; Name: "{autoprograms}\SharkStream.lnk"
+; And the legal texts of the engine in the main folder: they are now in licenses.
+Type: files; Name: "{app}\LICENCIA-OBS.txt"
+Type: files; Name: "{app}\AUTORES-OBS.txt"
+Type: files; Name: "{app}\VERSION-MOTOR.txt"
+
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 ; Solo se copia (a una carpeta temporal) si el PC no lo tiene.
 Source: "{#VCRedist}"; DestDir: "{tmp}"; DestName: "vc_redist.x64.exe"; Flags: deleteafterinstall; Check: FaltaVCRedist
 
 [Icons]
-Name: "{autoprograms}\SharkStream"; Filename: "{app}\bin\64bit\SharkStream.exe"; WorkingDir: "{app}\bin\64bit"
-Name: "{autodesktop}\SharkStream"; Filename: "{app}\bin\64bit\SharkStream.exe"; WorkingDir: "{app}\bin\64bit"; Tasks: escritorio
+Name: "{group}\SharkStream"; Filename: "{app}\bin\64bit\SharkStream.exe"; WorkingDir: "{app}\bin\64bit"; AppUserModelID: "KyoSumiVT.SharkStream"
+Name: "{autodesktop}\SharkStream"; Filename: "{app}\bin\64bit\SharkStream.exe"; WorkingDir: "{app}\bin\64bit"; AppUserModelID: "KyoSumiVT.SharkStream"; Tasks: escritorio
 
 [Run]
 ; El motor lo necesita. Pide permiso de administrador (es de todo el PC) y no reinicia.

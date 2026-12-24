@@ -2,7 +2,10 @@
 
 Aplicación de streaming y grabación para Windows, de la familia SharkTools de KyoSumiVT.
 Kyo no es programadora: decide, diseña y prueba en su PC; el código lo escribe Claude.
-El plan por etapas y su estado están en `README.md`.
+El plan por etapas y su estado están en `docs/PLAN.md`.
+
+Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
+`sharktools-diseno`. Si algo de aquí las contradice, ganan ellas y se corrige esto.
 
 ## Decisiones tomadas
 
@@ -38,7 +41,9 @@ El plan por etapas y su estado están en `README.md`.
 - **Nada hacia OBS.** Su política exige que todo lo que se les envíe (código, issues,
   comentarios) esté escrito por humanos. No redactar reportes ni parches para ellos.
 - **Su marca fuera.** Ni «OBS» ni su logo en el nombre, la interfaz o la imagen de la
-  aplicación; solo en créditos y licencias.
+  aplicación; solo en `MARCA.md`, en `licenses/` y en «Acerca de», y ahí como «basada en
+  libobs, el motor de OBS Studio». Tampoco se nombran otros programas en la interfaz, la web
+  ni las novedades: se describe lo que hacen.
 - **Leer el código del motor antes de usarlo.** Las funciones de libobs se consultan en
   `motor/obs-studio` (la versión fijada), no de memoria.
 - **Compilar y probar.** El motor y la aplicación solo se compilan en Windows: lo hace
@@ -183,6 +188,12 @@ El plan por etapas y su estado están en `README.md`.
   sonidos, pistas 1–6 y VOD de Twitch; información del directo y actividad (EventSub,
   hará falta pedir más permisos a Twitch). En la ventana ya tienen su sitio, con un
   texto que dice que llegan.
+- Carpeta de datos: `%APPDATA%\KyoSumiVT\SharkStream` (`src/paths.rs`). `prepare_data_dir` la
+  elige al arrancar, antes del registro y con una sola copia abierta: la primera vez copia la
+  de las versiones anteriores a la 0.1.3 (`%APPDATA%\SharkStream`), que se queda como estaba.
+  Si la copia falla, esa sesión sigue con la antigua.
+- `AppUserModelID`: `KyoSumiVT.SharkStream`, el mismo en el programa (`identify` en
+  `src/main.rs`) y en sus accesos directos.
 
 ## Twitch
 
@@ -226,14 +237,23 @@ El plan por etapas y su estado están en `README.md`.
 - Instalador: `installer/SharkStream.iss` (Inno Setup 6, como el de SharkTools; el archivo
   va en UTF-8 con BOM, o Inno Setup lee mal las tildes). Se instala para el usuario, sin
   permisos de administrador, en `{autopf}\SharkStream`, con accesos directos a
-  `bin\64bit\SharkStream.exe`. Lleva dentro el Visual C++ Redistributable (lo baja la
+  `bin\64bit\SharkStream.exe`, el del menú Inicio en la carpeta «SharkApps» de la familia.
+  Lleva dentro el Visual C++ Redistributable (lo baja la
   compilación) y lo instala, pidiendo permiso, solo si falta. Su `AppId` es fijo:
   `{6C724651-FB0A-4785-8A0A-A80AEDA8DAEF}` (el `id_instalador` del catálogo de SharkTools).
-- Cada compilación de Windows hace el instalador (descarga `SharkStream-instalador`). Al
-  publicar una versión en GitHub Releases (etiqueta `vX.Y.Z`, que debe coincidir con la
-  versión de `Cargo.toml`), el flujo «Compilación» compila esa versión y le adjunta
-  `SharkStream-X.Y.Z-Setup.exe` y `SharkStream-X.Y.Z-windows-x64.zip` (trabajo «Adjuntar a
-  la versión»).
+- Cada compilación de Windows hace el instalador (descarga `SharkStream-instalador`). Para
+  publicar: la versión sin `-dev` en `Cargo.toml`, `docs/novedades/X.Y.Z.md` y la etiqueta
+  `vX.Y.Z`. El flujo «Compilación» comprueba las tres cosas y crea la versión en GitHub
+  Releases con ese texto, `SharkStream-X.Y.Z-Setup.exe`, `SharkStream-X.Y.Z-Windows.zip` y
+  `SharkStream-X.Y.Z-Codigo-fuente-del-motor.tar`.
+- Código fuente del motor (lo piden la GPL y la LGPL): lo reúne `tools/fuentes.sh`, que lee
+  las versiones del propio motor. Al actualizar el motor hay que repasar la tabla de
+  `licenses/LEEME.md` y los textos de `licenses/motor/`.
+- Las licencias de las bibliotecas de Rust se generan al compilar (`about.toml`,
+  `tools/licencias/crates.hbs`).
+- Firma del código preparada y sin activar: `docs/FIRMA.md`.
+- La política de privacidad está dos veces: `PRIVACIDAD.md` y `web/privacidad.html`. Se
+  cambian a la vez, y siempre que la aplicación se conecte a un sitio nuevo o guarde algo más.
 
 ## Convenciones (las de SharkTools)
 

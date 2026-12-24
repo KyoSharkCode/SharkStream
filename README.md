@@ -1,89 +1,110 @@
 # SharkStream
 
-Aplicación para transmitir en directo y grabar en Windows, pensada para VTubers y creadoras
-de contenido. Gratuita y de código abierto. Forma parte de
-[SharkTools](https://github.com/KyoSharkCode/SharkTools), la familia de aplicaciones Shark.
+Para transmitir en directo y grabar en Windows, pensada para VTubers: horizontal y vertical a
+la vez, con tu avatar y tus overlays en una sola escena. Gratuita y de código abierto,
+escrita en Rust (la ventana es nativa, sin navegador embebido). Está en acceso anticipado.
 
-> **Descarga:** <https://kyosharkcode.github.io/SharkStream/> (versión temprana, para
-> Windows 10 y 11 de 64 bits). Las compilaciones de prueba salen del flujo «Compilación»
-> (pestaña *Actions*): la descarga `SharkStream-windows-x64` trae la aplicación lista para
-> abrir (`bin\64bit\SharkStream.exe`).
+**[Descargar SharkStream](https://kyosharkcode.github.io/SharkStream/)** ·
+[Todas las versiones](https://github.com/KyoSharkCode/SharkStream/releases) ·
+[Reportar un error o proponer una idea](https://github.com/KyoSharkCode/SharkStream/issues)
 
-## Qué será
+## Qué hace
 
-- **Ligera.** Interfaz nativa en Rust (sin navegador embebido), con el mismo aspecto que
-  SharkTools y SharkCut.
-- **Para VTubers desde el primer día.** El avatar entra por Spout2 sin configurar nada, y
-  la aplicación viene ya ajustada para jugar y transmitir a la vez.
-- **Horizontal y vertical a la vez.** Una sola escena con dos disposiciones, sin duplicar
-  escenas ni fuentes.
-- **Fuentes de siempre.** Pantalla, ventana, juego, cámara, imagen, texto y navegador
-  (alertas y widgets).
-- **Directo y grabación** con el codificador de la tarjeta gráfica (NVENC, AMF o QuickSync).
+- **Horizontal y vertical a la vez.** Una sola lista de escenas y de fuentes: cada fuente se
+  enciende en el lienzo horizontal, en el vertical o en los dos, y tiene su propio sitio en
+  cada uno. Al cambiar de escena cambian los dos.
+- **Tu avatar por Spout2.** Llega directo desde tu programa de avatar por la tarjeta gráfica,
+  con fondo transparente y sin capturar ventanas.
+- **Fuentes.** Pantalla, ventana, juego, cámara, imagen y web, para tus alertas, chat y metas.
+- **Edición con el ratón.** Mueve, cambia el tamaño, recorta, gira y voltea cada fuente en su
+  vista previa, con imán a los bordes y al centro.
+- **Transiciones.** Corte, desvanecido o stinger: un video con transparencia que pasa por
+  encima mientras cambia la escena, distinto para cada lienzo si quieres.
+- **Twitch integrado.** Conectas tu cuenta con un código y transmites sin copiar la clave. La
+  sesión se guarda cifrada con tu cuenta de Windows.
+- **Graba y transmite con la tarjeta gráfica** (NVENC, AMF o QuickSync) o, si no hay, con el
+  procesador. Las grabaciones son MP4 que siguen siendo legibles si el equipo se apaga a
+  mitad, y van a la carpeta `SharkStream` de tus videos.
+- **En español y en inglés,** según el idioma de Windows.
 
-## Cómo está hecha
+Por ahora el directo es del lienzo horizontal; el vertical se puede grabar. Lo que viene
+después está en el [plan](docs/PLAN.md).
 
-SharkStream tiene dos partes:
+## Requisitos e instalación
 
-- **El motor** es [libobs](https://github.com/obsproject/obs-studio), el motor de OBS
-  Studio, sin la interfaz de OBS. Captura, compone la escena, codifica y transmite. Está en
-  `motor/obs-studio`, fijado en una versión concreta y **sin modificar**; ver
-  [`motor/README.md`](motor/README.md).
-- **La aplicación** es nuestra: la ventana, las escenas, las funciones propias (Spout2,
-  lienzo vertical) y el instalador. Está en `src/` (Rust, con egui) y habla con el motor a
-  través de un puente pequeño en C, `motor/puente/puente.c`.
+Windows 10 u 11 de 64 bits y una tarjeta gráfica compatible con Direct3D 11. Descarga
+`SharkStream-X.Y.Z-Setup.exe` y ejecútalo; no pide permisos de administrador, salvo si a tu
+equipo le falta el Visual C++ Redistributable de Microsoft, que va dentro y se instala
+entonces. Si Windows avisa («Windows protegió tu PC»), pulsa **Más información → Ejecutar de
+todas formas**: aún no tiene firma digital.
 
-SharkStream es un proyecto independiente. **No forma parte de OBS Studio ni está
-respaldado por el OBS Project.**
+## ¿Quién es KyoSumi?
 
-## Plan
+Soy Kyo Sumi, una tiburoncita VTuber 🦈 que hace directos en Twitch y Kick como KyoSumiVT,
+además de videos para YouTube y TikTok. En mis streams hay de todo: League of Legends,
+Zenless Zone Zero, partidas multijugador con la comunidad y los lanzamientos del momento.
 
-| Etapa | Qué incluye | Estado |
-| --- | --- | --- |
-| 0. Cimientos | Motor fijado y compilado en GitHub, licencia y créditos | Hecha |
-| 1. Primer latido | La aplicación arranca el motor y muestra la pantalla en la vista previa | Hecha |
-| 2. Grabar y transmitir | Codificador de GPU, audio, grabación y directo en Twitch, con la cuenta conectada | Hecha (versión 0.1.0) |
-| 3. Escenas, fuentes y lienzo vertical | La ventana definitiva; escenas con fuentes de pantalla, ventana, juego, cámara e imagen; una escena, dos disposiciones (horizontal y vertical); mover con el ratón; transiciones (desvanecido y stinger con transparencia); mezclador con pistas y VOD de Twitch; información del directo y actividad; fuente de navegador | En curso: ventana y lienzo vertical hechos (0.1.x); transiciones y fuente web en pruebas |
-| 4. Spout2 | Fuente propia para el avatar | Hecha (probada con el avatar de Kyo) |
-| 5. Directo vertical y cámara virtual | El directo de los dos lienzos a la vez y una cámara virtual para cada uno | Pendiente |
-| 6. Estreno | Instalador y entrada en el catálogo de SharkTools | En curso: instalador desde la 0.1.1 |
+Fuera de cámara creo videojuegos y herramientas. Casi todas mis apps nacieron de algo que yo
+misma necesitaba como creadora de contenido y que no encontraba como quería, así que me puse
+a hacerlas. No soy desarrolladora: las ideo, las diseño y las pruebo, y están hechas con
+inteligencia artificial, con la ayuda de Zoe (Claude, de Anthropic). Así nació SharkTools,
+una familia de apps creadas con cariño para que crear sea más fácil, más rápido y más
+divertido.
 
-## Compilar
+Cada app se puede descargar por separado o todas juntas en la suite SharkTools. El código es
+abierto: puedes revisarlo y, si algo falla, contármelo en un *issue*. Si quieres saludarme,
+me encuentras en directo como KyoSumiVT. ¡Bienvenid@ a la manada! 💙
 
-Todo se compila solo en GitHub con cada cambio (pestaña *Actions*, flujo «Compilación»):
-primero el motor, luego la aplicación enlazada con él, y al final una prueba que arranca
-el motor de verdad (`SharkStream.exe --probar-motor`).
+## Privacidad
 
-En un PC con Windows: primero el motor (ver [`motor/README.md`](motor/README.md)) y después
-`cargo build --release`. El ejecutable tiene que quedar en `bin\64bit`, junto a `obs.dll`,
-dentro de la estructura del motor (`bin`, `core` y `data`).
+No recoge datos: no hay publicidad ni telemetría, y no pasa por ningún servidor nuestro. Se
+conecta a Twitch para tu cuenta y tus directos, y a las páginas que añadas como fuente. Tus
+escenas, tus ajustes y tu sesión (cifrada) se guardan en `%APPDATA%\KyoSumiVT\SharkStream`.
+Todos los detalles, en la [política de privacidad](PRIVACIDAD.md).
 
-Las grabaciones se guardan en MP4 en la carpeta `Vídeos\SharkStream`. Las escenas quedan en
-`%APPDATA%\SharkStream\escenas.json`; los ajustes (dispositivos de sonido, calidad del
-directo), en `ajustes.json`,
-y la sesión de Twitch en `twitch.dat`, en la misma carpeta y protegida con la cuenta de
-Windows. Si algo falla al usarla, el detalle queda en `%APPDATA%\SharkStream\registro.txt`.
+¿Has encontrado un error o tienes una idea? Mira cómo contarlo en
+[CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Desarrollo
+
+- Cómo está hecha y las reglas para las sesiones de desarrollo: [CLAUDE.md](CLAUDE.md)
+- El motor y cómo se compila: [motor/README.md](motor/README.md)
+- El plan por etapas: [docs/PLAN.md](docs/PLAN.md)
+- Firma del código: [docs/FIRMA.md](docs/FIRMA.md)
+- No se aceptan contribuciones de código, pero los reportes y las ideas ayudan muchísimo:
+  ver [CONTRIBUTING.md](CONTRIBUTING.md).
+
+SharkStream tiene dos partes: la aplicación (`src/`, en Rust con egui), que es nuestra, y el
+motor (`motor/obs-studio`), un submódulo que se usa sin modificar. Hablan a través de un
+puente pequeño en C, `motor/puente/`.
 
 ```bash
 git clone --recurse-submodules --shallow-submodules https://github.com/KyoSharkCode/SharkStream
 ```
 
-## ¿Quién es KyoSumi?
+```bash
+cargo test
+```
 
-Soy Kyo Sumi, una tiburoncita VTuber 🦈 que hace directos en Twitch y Kick como KyoSumiVT.
-No soy desarrolladora: ideo, diseño y pruebo mis aplicaciones, y están hechas con
-inteligencia artificial, con la ayuda de Zoe (Claude, de Anthropic). Más sobre la familia
-de aplicaciones en [SharkTools](https://github.com/KyoSharkCode/SharkTools).
+La aplicación solo se compila en Windows, con el motor ya compilado: `cargo build --release`.
+El ejecutable va en `bin\64bit`, dentro de la carpeta del motor. GitHub lo hace con cada
+cambio (flujo «Compilación»), y termina con una prueba que arranca el motor de verdad
+(`SharkStream.exe --probar-motor`): la descarga `SharkStream-windows-x64` trae la aplicación
+lista para abrir.
 
-## Licencia y créditos
+- La página de descarga está en `web/` y se publica sola en GitHub Pages al cambiarla en
+  `main`.
+- El icono se genera con `python3 tools/icono/generar_icono.py` (necesita Pillow).
 
-El código de SharkStream es software libre bajo la licencia **GPL 3.0** (ver
-[`LICENSE`](LICENSE)). El nombre y el logotipo no lo son: ver [`MARCA.md`](MARCA.md).
+### Publicar una versión
 
-El motor es obra de Lain Bailey y de las personas que contribuyen a OBS Studio, y se
-distribuye bajo la licencia GPL versión 2 o posterior. Sus textos legales están en
-`motor/obs-studio/COPYING` y `motor/obs-studio/AUTHORS`, y acompañan a cada copia
-compilada del motor.
+1. Sube la versión en `Cargo.toml` (sin `-dev`) y escribe `docs/novedades/X.Y.Z.md`.
+2. Crea la etiqueta `vX.Y.Z`. La integración continua compila, crea el instalador y el `.zip`
+   y publica la versión en GitHub Releases, con el código fuente del motor.
 
-La fuente web usa el Chromium Embedded Framework (licencia BSD) y tres bibliotecas de Qt
-(LGPL 3.0), en las versiones ya compiladas que distribuye el proyecto del motor.
+## Licencia
+
+SharkStream es software libre bajo la licencia GPL 3.0 (ver [LICENSE](LICENSE)). El nombre
+«SharkStream», el logotipo y el icono **no** están cubiertos por la GPL: ver
+[MARCA.md](MARCA.md). El motor y los demás componentes de otros autores, sus créditos y dónde
+está su código fuente, en [licenses/LEEME.md](licenses/LEEME.md).

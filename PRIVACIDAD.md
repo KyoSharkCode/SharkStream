@@ -1,0 +1,70 @@
+# Política de privacidad de SharkStream
+
+*Última actualización: 24 de diciembre de 2026*
+
+**En resumen:** SharkStream no recoge datos tuyos. No tiene publicidad, estadísticas de uso
+ni telemetría, y no pasa por ningún servidor nuestro: habla directamente con Twitch desde tu
+equipo. Lo que grabas se guarda en tu equipo.
+
+## Lo que SharkStream no hace
+
+- No nos envía nada: ni tus directos, ni tus grabaciones, ni tus escenas, ni tu cuenta.
+- No recoge estadísticas de uso, informes de fallos ni identificadores de tu equipo.
+- No tiene publicidad ni servicios de análisis.
+- No saca de tu equipo la imagen ni el sonido que captura, salvo durante un directo. Mientras
+  está abierta usa tu micrófono, el sonido del equipo y las fuentes que hayas añadido, para
+  mostrarte las vistas previas y los medidores.
+
+## Cuándo se conecta a internet
+
+SharkStream solo se conecta en estos casos:
+
+1. **Al conectar tu cuenta de Twitch.** Lo haces tú, desde Ajustes, con un código que
+   confirmas en la web de Twitch: SharkStream nunca ve tu contraseña. Desde entonces, al
+   abrirse y mientras está abierta, habla con Twitch (`id.twitch.tv` y `api.twitch.tv`) para
+   mantener la sesión y pedir tu clave de transmisión. Pide permiso para leer esa clave,
+   cambiar la información del canal y leer y escribir en tu chat. Lo que aún no tiene su
+   sitio en la aplicación (el título y el chat) no se usa.
+2. **Al transmitir.** Tu imagen y tu sonido van a los servidores de Twitch, desde que pulsas
+   el botón del directo hasta que lo terminas. Antes pregunta a Twitch
+   (`ingest.twitch.tv`) cuál es el servidor más cercano.
+3. **Al usar una fuente web.** Cada página que añades como fuente se carga desde su sitio,
+   como en un navegador, y puede guardar sus propias cookies en la carpeta de datos de
+   SharkStream.
+4. **Al abrir enlaces.** Si pulsas un enlace, se abre en tu navegador.
+
+En esas conexiones, cada sitio recibe lo que recibe cualquier página web que visitas: tu
+dirección IP y datos técnicos de la petición. Lo que hagan con esos datos se rige por sus
+propias políticas de privacidad. La de Twitch:
+<https://www.twitch.tv/p/legal/privacy-notice/>
+
+## Lo que se guarda en tu equipo
+
+- **Tus grabaciones**, en la carpeta `SharkStream` de tus videos.
+- **Tus ajustes y tus escenas**, en la carpeta de datos de la app
+  (`%APPDATA%\KyoSumiVT\SharkStream`). Las escenas incluyen los enlaces de tus fuentes web.
+- **Tu sesión de Twitch**, en la misma carpeta y cifrada con tu cuenta de Windows: no sirve
+  en otro equipo ni en otra cuenta. Se borra al pulsar «Desconectar» en Ajustes. También
+  puedes quitarle el permiso desde los ajustes de tu cuenta de Twitch, en «Conexiones».
+- **El registro** de la última vez que la usaste y el de la anterior, para saber qué pasó si
+  algo falla. Llevan el nombre de tu canal de Twitch, el de tus dispositivos y la carpeta de
+  tus grabaciones, pero nunca la clave de transmisión ni la sesión, y los enlaces quedan sin
+  su parte privada. Solo salen de tu equipo si tú los compartes.
+- **Los datos de las páginas** de tus fuentes web (sus cookies y su caché).
+
+Las versiones anteriores a la 0.1.3 usaban la carpeta `%APPDATA%\SharkStream`. La primera vez
+que se abre, la 0.1.3 copia todo a la carpeta nueva y deja la antigua como estaba, por si
+hiciera falta: cuando veas que todo está en su sitio, puedes borrarla.
+
+Para borrarlo todo, desinstala SharkStream y borra su carpeta de datos.
+
+## La página de descarga
+
+La página de descarga (<https://kyosharkcode.github.io/SharkStream/>) está alojada en GitHub
+Pages, consulta la última versión a GitHub y carga sus tipografías de Google Fonts. No usa
+cookies ni estadísticas propias.
+
+## Cambios y contacto
+
+Si esta política cambia, se actualizará aquí, con su fecha. Para cualquier duda, abre un
+*issue* en <https://github.com/KyoSharkCode/SharkStream/issues>.
