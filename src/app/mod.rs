@@ -8,6 +8,7 @@
 //! pie:       ajustes · rendimiento · cámara virtual · grabar (H/V) · directo
 //! ```
 //!
+//! - `about.rs`: «Acerca de», at the end of the settings.
 //! - `mod.rs`: the window, the previews, the recording and the bars.
 //! - `live.rs`: the stream and the Twitch account.
 //! - `canvas_edit.rs`: choosing, moving and resizing sources on the previews.
@@ -16,6 +17,7 @@
 //! - `scenes_panel.rs`: the scenes and sources (left) and the chosen source (right).
 //! - `settings_page.rs`: the settings, shown in the place of the previews.
 
+mod about;
 mod canvas_edit;
 mod live;
 mod menus;
@@ -339,16 +341,16 @@ impl SharkStreamApp {
     // ---- Header ----
 
     fn header(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
+        widgets::bar(ui, theme::ALTO_BOTON, |ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
-            ui.label(RichText::new("SharkStream").font(theme::bold(19.0)).color(theme::TEXTO));
+            ui.label(RichText::new("SharkStream").font(theme::bold(theme::TAM_TITULO)).color(theme::TEXTO));
             ui.label(small(VERSION, theme::TEXTO_SECUNDARIO));
             if self.engine.is_err() {
                 ui.label(small(tr("Motor detenido", "Engine stopped"), theme::ERROR));
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let (dot, text) = match &self.account {
-                    Account::Connected { login } => (theme::ACENTO, login.clone()),
+                    Account::Connected { login } => (theme::OK, login.clone()),
                     Account::Checking => (theme::TEXTO_SECUNDARIO, tr("Comprobando…", "Checking…").to_string()),
                     _ => (theme::TEXTO_SECUNDARIO, tr("Sin conectar", "Not connected").to_string()),
                 };
@@ -372,10 +374,7 @@ impl SharkStreamApp {
             } else {
                 tr("Ajustes", "Settings")
             };
-            if widgets::button(ui, if settings_open { "←" } else { "⚙" }, ButtonKind::Plain, true)
-                .on_hover_text(hint)
-                .clicked()
-            {
+            if widgets::framed_icon_button(ui, "ajustes", hint, settings_open).clicked() {
                 self.toggle_settings();
             }
             if widgets::text_button(ui, tr("Registro", "Log"), theme::TEXTO_SECUNDARIO)
@@ -436,6 +435,8 @@ impl SharkStreamApp {
             .corner_radius(theme::RADIO)
             .inner_margin(egui::Margin::symmetric(12, 7))
             .show(ui, |ui| {
+                // As tall as the buttons beside it.
+                ui.spacing_mut().interact_size.y = theme::ALTO_BOTON - 14.0;
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     let stat = |ui: &mut Ui, label: &str, value: String, color: Color32| {
@@ -473,7 +474,8 @@ impl SharkStreamApp {
         for canvas in [Canvas::Vertical, Canvas::Horizontal] {
             let chosen = self.record_canvas() == canvas;
             let hint = trf("Grabar el lienzo {}", "Record the {} canvas", &[&canvas.name().to_lowercase()]);
-            let response = ui.add_enabled(idle, |ui: &mut Ui| widgets::chip(ui, canvas.letter(), chosen, &hint));
+            let response =
+                ui.add_enabled(idle, |ui: &mut Ui| widgets::letter_toggle(ui, canvas.letter(), chosen, &hint));
             if response.clicked() && idle {
                 self.settings.record_vertical = canvas == Canvas::Vertical;
                 self.settings.save();
@@ -517,6 +519,11 @@ impl SharkStreamApp {
         let left = space.left() + ((space.width() - width_h - width_v - GAP) / 2.0).max(0.0);
         let top = space.top();
 
+        // Almost black around the previews, so nothing changes how their colours look.
+        let around =
+            Rect::from_min_max(pos2(space.left(), top - 4.0), pos2(space.right(), top + caption + height + 8.0));
+        ui.painter().rect_filled(around.expand2(vec2(GAP / 2.0, 0.0)), theme::RADIO, theme::VISOR_FONDO);
+
         let columns = [(Canvas::Horizontal, left, width_h), (Canvas::Vertical, left + width_h + GAP, width_v)];
         for (canvas, x, width) in columns {
             let caption_rect = Rect::from_min_size(pos2(x, top), vec2(width, caption));
@@ -525,7 +532,7 @@ impl SharkStreamApp {
             ui.painter().rect(
                 canvas_rect.expand(1.0),
                 0.0,
-                theme::PANEL,
+                theme::VISOR_FONDO,
                 Stroke::new(1.0, theme::BORDE),
                 StrokeKind::Outside,
             );
@@ -559,18 +566,10 @@ impl SharkStreamApp {
         let recording_here = !matches!(self.recording, Recording::Off) && self.record_canvas() == canvas;
         caption.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if live_here {
-                ui.label(
-                    RichText::new(tr("● EN DIRECTO", "● LIVE"))
-                        .font(theme::bold(theme::TAM_TEXTO_PEQUENO))
-                        .color(theme::ERROR),
-                );
+                widgets::status(ui, tr("EN DIRECTO", "LIVE"), theme::TAM_TEXTO_PEQUENO, theme::ERROR);
             }
             if recording_here {
-                ui.label(
-                    RichText::new(tr("● GRABANDO", "● RECORDING"))
-                        .font(theme::bold(theme::TAM_TEXTO_PEQUENO))
-                        .color(theme::ERROR),
-                );
+                widgets::status(ui, tr("GRABANDO", "RECORDING"), theme::TAM_TEXTO_PEQUENO, theme::ERROR);
             }
         });
     }
@@ -600,7 +599,9 @@ impl SharkStreamApp {
         let mut ui = ui.new_child(builder);
         ui.add_space((rect.height() / 2.0 - 60.0).max(0.0));
         ui.label(
-            RichText::new(tr("Algo no salió bien", "Something went wrong")).font(theme::bold(15.0)).color(theme::ERROR),
+            RichText::new(tr("Algo no salió bien", "Something went wrong"))
+                .font(theme::bold(theme::TAM_TITULO))
+                .color(theme::ERROR),
         );
         ui.label(RichText::new(message).font(theme::body(theme::TAM_TEXTO)).color(theme::TEXTO));
         ui.add_space(8.0);
@@ -646,7 +647,7 @@ impl SharkStreamApp {
     fn activity(&self, ui: &mut Ui) {
         panel_frame().show(ui, |ui| {
             ui.set_min_size(ui.available_size());
-            ui.label(RichText::new(tr("Actividad", "Activity")).font(theme::bold(14.0)));
+            widgets::section(ui, tr("Actividad", "Activity"));
             ui.add_space(4.0);
             ui.label(small(
                 tr(
@@ -664,7 +665,7 @@ fn panel_frame() -> egui::Frame {
     egui::Frame::NONE
         .fill(theme::PANEL)
         .stroke(Stroke::new(1.0, theme::BORDE))
-        .corner_radius(theme::RADIO + 2.0)
+        .corner_radius(theme::RADIO)
         .inner_margin(egui::Margin::symmetric(12, 10))
 }
 

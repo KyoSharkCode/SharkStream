@@ -156,8 +156,12 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
   250 ms y reabre la textura si cambia. Todo ocurre en el hilo gráfico del motor (los
   cambios de ajustes de las fuentes de vídeo también), así que no lleva candados.
   Pendiente de probar con VSeeFace, Warudo y VNyan.
-- Iconos de la ventana (`src/icons.rs`): se dibujan con líneas y formas, no con
+- Iconos de la ventana (`src/icons.rs`): los trazos de `Trazos.qml` de SharkCut, con los
+  mismos nombres, y los propios (los tipos de fuente y «subir») dibujados igual. Nunca
   caracteres de la fuente (salían a distintas alturas y alguno no existía en ella).
+- Piezas de la ventana (`src/widgets.rs`): botones, pestañas, interruptores, deslizadores,
+  medidores y etiquetas de la familia. Todo color, tamaño y radio sale de `src/theme.rs`.
+  Lo que tiene el teclado (con Tab) se marca con el acento.
 - Cada cambio de escena deja en el registro cuántos fotogramas se retrasaron en los 4 s
   siguientes (`watch_scene_change` en `src/app/mod.rs`), para ver si una transición
   atasca el motor o solo la vista previa.
@@ -173,8 +177,9 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
   instala si falta.
 - La ventana está en `src/app/`: `mod.rs` (la distribución, las vistas previas, la
   grabación y las barras), `live.rs` (directo y cuenta), `mixer.rs` (mezclador),
-  `scenes_panel.rs` (escenas y fuentes a la izquierda, la fuente elegida a la derecha) y
-  `settings_page.rs` (Ajustes). Lo que sigue pasando con la ventana minimizada (el directo,
+  `scenes_panel.rs` (escenas y fuentes a la izquierda, la fuente elegida a la derecha),
+  `settings_page.rs` (Ajustes) y `about.rs` («Acerca de», al final de los Ajustes; sin
+  Ko-fi, que en la familia solo va en SharkTools y en las webs). Lo que sigue pasando con la ventana minimizada (el directo,
   la grabación, el cierre, la cuenta) va en `App::logic`, no en `App::ui`: minimizada, eframe
   solo llama a la primera, y las vistas previas no se leen. Los ajustes ocupan el sitio de las vistas previas, que
   mientras tanto no se leen.

@@ -59,7 +59,9 @@ pub struct OpenMenu {
     frames: u32,
 }
 
+/// The narrowest a menu is; its longest text makes it wider.
 const WIDTH: f32 = 270.0;
+const WIDEST: f32 = 420.0;
 const ROW: f32 = 28.0;
 const TITLE: f32 = 26.0;
 const SEPARATOR: f32 = 9.0;
@@ -72,7 +74,19 @@ enum Outcome {
 }
 
 impl OpenMenu {
-    fn size(&self) -> egui::Vec2 {
+    fn size(&self, ctx: &egui::Context) -> egui::Vec2 {
+        let measure = |text: &str, font| {
+            ctx.fonts_mut(|fonts| fonts.layout_no_wrap(text.to_string(), font, theme::TEXTO).size().x)
+        };
+        let width = self.entries.iter().map(|entry| match entry {
+            Entry::Title(text) => measure(text, theme::bold(theme::TAM_TEXTO_PEQUENO)) + 24.0,
+            Entry::Item { label, shortcut, .. } => {
+                let shortcut = measure(shortcut, theme::body(theme::TAM_TEXTO_PEQUENO));
+                measure(label, theme::body(theme::TAM_TEXTO)) + shortcut + 48.0
+            }
+            Entry::Separator => 0.0,
+        });
+        let width = width.fold(WIDTH, f32::max).min(WIDEST).ceil();
         let height: f32 = self
             .entries
             .iter()
@@ -82,7 +96,7 @@ impl OpenMenu {
                 Entry::Separator => SEPARATOR,
             })
             .sum();
-        vec2(WIDTH, height + 2.0 * PADDING)
+        vec2(width, height + 2.0 * PADDING)
     }
 
     fn show(&mut self, ctx: &egui::Context) -> Outcome {
@@ -95,12 +109,12 @@ impl OpenMenu {
             .with_always_on_top()
             .with_active(true)
             .with_position(self.at)
-            .with_inner_size(self.size());
+            .with_inner_size(self.size(ctx));
         let frames = self.frames;
         let entries = &self.entries;
         ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("menu-flotante"), builder, |ui, _class| {
             let full = ui.max_rect();
-            ui.painter().rect(full, 0.0, theme::PANEL, Stroke::new(1.0, theme::BORDE), StrokeKind::Inside);
+            ui.painter().rect(full, 0.0, theme::PANEL_ELEVADO, Stroke::new(1.0, theme::BORDE), StrokeKind::Inside);
             let mut outcome = Outcome::Open;
             let mut y = full.top() + PADDING;
             for entry in entries {
@@ -130,9 +144,9 @@ impl OpenMenu {
                         let sense = if *enabled { Sense::click() } else { Sense::hover() };
                         let response = ui.allocate_rect(rect, sense);
                         if *enabled && response.hovered() {
-                            ui.painter().rect_filled(rect, theme::RADIO, theme::ACENTO.gamma_multiply(0.18));
+                            ui.painter().rect_filled(rect, theme::RADIO_LISTA, theme::BORDE);
                         }
-                        let color = if *enabled { theme::TEXTO } else { theme::TEXTO_SECUNDARIO.gamma_multiply(0.6) };
+                        let color = if *enabled { theme::TEXTO } else { theme::TEXTO_DESACTIVADO };
                         ui.painter().text(
                             rect.left_center() + vec2(8.0, 0.0),
                             egui::Align2::LEFT_CENTER,

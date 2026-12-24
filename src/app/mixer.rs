@@ -9,7 +9,7 @@ use sharkstream::log;
 use super::{decimal, panel_frame, small, SharkStreamApp};
 use crate::engine::Sound;
 use crate::theme;
-use crate::widgets::{self, ButtonKind};
+use crate::widgets::{self, ButtonKind, Direction};
 
 /// The width of a strip.
 const STRIP: f32 = 160.0;
@@ -18,8 +18,8 @@ impl SharkStreamApp {
     pub(super) fn mixer(&mut self, ui: &mut Ui) {
         panel_frame().show(ui, |ui| {
             ui.set_min_size(ui.available_size());
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(tr("Mezclador", "Mixer")).font(theme::bold(14.0)));
+            widgets::bar(ui, 14.0, |ui| {
+                widgets::section(ui, tr("Mezclador", "Mixer"));
                 ui.label(small(
                     tr(
                         "Las pistas y el VOD de Twitch llegan en un próximo paso.",
@@ -53,15 +53,14 @@ impl SharkStreamApp {
         egui::Frame::NONE
             .fill(theme::FONDO)
             .stroke(egui::Stroke::new(1.0, theme::BORDE))
-            .corner_radius(theme::RADIO + 2.0)
+            .corner_radius(theme::RADIO)
             .inner_margin(egui::Margin::symmetric(10, 8))
             .show(ui, |ui| {
                 ui.set_width(STRIP - 20.0);
                 ui.with_layout(Layout::top_down(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.y = 4.0;
                     ui.add(
-                        egui::Label::new(RichText::new(sound.name()).font(theme::bold(theme::TAM_TEXTO_PEQUENO)))
-                            .truncate(),
+                        egui::Label::new(RichText::new(sound.name()).font(theme::bold(theme::TAM_TEXTO))).truncate(),
                     );
                     let db = if *volume <= -60.0 {
                         "−∞ dB".to_string()
@@ -73,14 +72,11 @@ impl SharkStreamApp {
                         ui.add_space((STRIP - 20.0 - 60.0) / 2.0);
                         // Left and right, and the volume beside them.
                         for level in levels {
-                            widgets::vertical_meter(ui, meter_height, level, muted);
+                            widgets::meter(ui, meter_height, 8.0, Direction::Up, level, muted);
                         }
                         ui.add_space(6.0);
-                        ui.spacing_mut().slider_width = meter_height;
-                        let slider = egui::Slider::new(volume, -60.0..=0.0).vertical().show_value(false);
-                        if ui.add(slider).on_hover_text(tr("Volumen", "Volume")).changed() {
-                            changed = true;
-                        }
+                        let fader = widgets::slider(ui, volume, -60.0..=0.0, 0.5, meter_height, Direction::Up);
+                        changed |= fader.on_hover_text(tr("Volumen", "Volume")).changed();
                     });
                     let (text, kind) = if muted {
                         (tr("Activar", "Unmute"), ButtonKind::Stop)
