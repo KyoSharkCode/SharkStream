@@ -23,8 +23,11 @@ use crate::widgets;
 pub struct PanelState {
     /// The chosen source of the current scene.
     pub(super) selected: Option<usize>,
-    /// A scene being renamed, with the text so far.
-    renaming_scene: Option<(usize, String)>,
+    /// A scene being renamed.
+    renaming_scene: Option<SceneName>,
+    /// The name of the source being written, as it is in its box: with the space
+    /// at the end or the empty text there may be halfway, which are not names.
+    source_name: Option<(usize, String)>,
     /// The canvas whose placement the right column shows.
     pub(super) placing: Canvas,
     /// The options of the settings of the chosen source, read when it is
@@ -36,6 +39,20 @@ pub struct PanelState {
     /// The address and size of a web page being written, given to the engine
     /// when the text is done (each change reloads the page).
     web: Option<WebDraft>,
+}
+
+/// The new name of a scene, while it is written.
+struct SceneName {
+    index: usize,
+    text: String,
+    /// The box has taken the keyboard: from then on, losing it ends the renaming.
+    started: bool,
+}
+
+impl SceneName {
+    fn new(index: usize, name: &str) -> SceneName {
+        SceneName { index, text: name.to_string(), started: false }
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -51,6 +68,7 @@ impl Default for PanelState {
         PanelState {
             selected: None,
             renaming_scene: None,
+            source_name: None,
             placing: Canvas::Horizontal,
             options: HashMap::new(),
             menu_request: None,
@@ -65,6 +83,7 @@ impl PanelState {
             self.selected = layer;
             self.options.clear();
             self.web = None;
+            self.source_name = None;
         }
     }
 }
@@ -201,28 +220,26 @@ fn scenes_list(ui: &mut Ui, stage: &Stage, state: &mut PanelState, actions: &mut
         ui.add_space(2.0);
         for (index, scene) in stage.scenes().iter().enumerate() {
             let current = index == stage.current();
-            if let Some((renaming, text)) = &mut state.renaming_scene {
-                if *renaming == index {
-                    let response = ui.add(egui::TextEdit::singleline(text).desired_width(f32::INFINITY));
-                    response.request_focus();
-                    if response.lost_focus() {
-                        actions.push(Action::RenameScene(index, text.clone()));
-                    }
-                    continue;
+            if let Some(renaming) = state.renaming_scene.as_mut().filter(|renaming| renaming.index == index) {
+                match scene_name_box(ui, renaming) {
+                    Renaming::Writing => {}
+                    Renaming::Done => actions.push(Action::RenameScene(index, renaming.text.clone())),
+                    Renaming::Cancelled => state.renaming_scene = None,
                 }
+                continue;
             }
             let response = row_button(ui, current, None, &scene.name, theme::TEXTO);
             if response.clicked() {
                 actions.push(Action::SelectScene(index));
             }
             if response.double_clicked() {
-                state.renaming_scene = Some((index, scene.name.clone()));
+                state.renaming_scene = Some(SceneName::new(index, &scene.name));
             }
         }
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             if widgets::text_button(ui, tr("Cambiar nombre", "Rename"), theme::TEXTO_SECUNDARIO).clicked() {
-                state.renaming_scene = Some((stage.current(), stage.scenes()[stage.current()].name.clone()));
+                state.renaming_scene = Some(SceneName::new(stage.current(), &stage.scenes()[stage.current()].name));
             }
             if stage.scenes().len() > 1
                 && widgets::text_button(ui, tr("Eliminar", "Delete"), theme::TEXTO_SECUNDARIO)
@@ -233,6 +250,46 @@ fn scenes_list(ui: &mut Ui, stage: &Stage, state: &mut PanelState, actions: &mut
             }
         });
     });
+}
+
+/// How the renaming of a scene goes.
+#[derive(Debug, PartialEq, Eq)]
+enum Renaming {
+    Writing,
+    Done,
+    Cancelled,
+}
+
+/// The box for the new name of a scene. Enter or clicking elsewhere ends it;
+/// Escape leaves the name as it was.
+fn scene_name_box(ui: &mut Ui, renaming: &mut SceneName) -> Renaming {
+    let response = ui.add(egui::TextEdit::singleline(&mut renaming.text).desired_width(f32::INFINITY));
+    if !renaming.started {
+        response.request_focus();
+        renaming.started = true;
+        Renaming::Writing
+    } else if response.has_focus() {
+        Renaming::Writing
+    } else if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+        Renaming::Cancelled
+    } else {
+        Renaming::Done
+    }
+}
+
+/// The box for the name of a source. Returns the name when it changes; the text
+/// stays in `draft` as it is written until the box loses the keyboard.
+fn source_name_box(ui: &mut Ui, draft: &mut Option<(usize, String)>, index: usize, name: &str) -> Option<String> {
+    let mut text = match draft.take() {
+        Some((of, text)) if of == index => text,
+        _ => name.to_string(),
+    };
+    let response = ui.add(egui::TextEdit::singleline(&mut text).desired_width(f32::INFINITY));
+    let changed = response.changed().then(|| text.clone());
+    if response.has_focus() {
+        *draft = Some((index, text));
+    }
+    changed
 }
 
 /// A row of a list: the whole width, highlighted when chosen.
@@ -421,8 +478,7 @@ fn source_details(
     }
 
     ui.label(small(tr("Nombre", "Name"), theme::TEXTO_SECUNDARIO));
-    let mut name = layer.name.clone();
-    if ui.add(egui::TextEdit::singleline(&mut name).desired_width(f32::INFINITY)).changed() {
+    if let Some(name) = source_name_box(ui, &mut state.source_name, index, &layer.name) {
         actions.push(Action::RenameLayer(index, name));
     }
     ui.add_space(6.0);
@@ -791,6 +847,7 @@ fn apply(engine: &Engine, stage: &mut Stage, state: &mut PanelState, action: Act
         Action::RemoveScene(index) => {
             stage.remove_scene(engine, index);
             state.select(None);
+            state.renaming_scene = None;
         }
         Action::RenameScene(index, name) => {
             stage.rename_scene(index, &name);
@@ -839,4 +896,92 @@ fn pick_image() -> Option<String> {
 #[cfg(not(windows))]
 fn pick_image() -> Option<String> {
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{pos2, Event, Key, Modifiers, PointerButton};
+
+    /// A window without a screen, to write in its boxes.
+    struct Window {
+        ctx: egui::Context,
+        time: f64,
+    }
+
+    impl Window {
+        fn new() -> Window {
+            Window { ctx: egui::Context::default(), time: 0.0 }
+        }
+
+        fn frame(&mut self, events: Vec<Event>, content: impl FnMut(&mut Ui)) {
+            self.time += 0.05;
+            let screen = egui::Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(400.0, 300.0));
+            let input =
+                egui::RawInput { events, time: Some(self.time), screen_rect: Some(screen), ..Default::default() };
+            let mut output = self.ctx.run_ui(input, content);
+            output.textures_delta.clear();
+        }
+    }
+
+    fn key(key: Key) -> Event {
+        Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }
+    }
+
+    fn click(at: egui::Pos2) -> Vec<Event> {
+        let button = |pressed| Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        vec![Event::PointerMoved(at), button(true), button(false)]
+    }
+
+    /// Writes « 2» after the name of a scene and then does `events`.
+    fn rename_scene(events: Vec<Event>) -> (Renaming, String) {
+        let mut window = Window::new();
+        let mut renaming = SceneName::new(0, "Escena");
+        let steps = [vec![], vec![], vec![key(Key::End)], vec![Event::Text(" 2".into())], events, vec![], vec![]];
+        let mut result = Renaming::Writing;
+        for events in steps {
+            window.frame(events, |ui| {
+                if result == Renaming::Writing {
+                    result = scene_name_box(ui, &mut renaming);
+                }
+            });
+        }
+        (result, renaming.text)
+    }
+
+    #[test]
+    fn renaming_a_scene_ends() {
+        assert_eq!(rename_scene(vec![]).0, Renaming::Writing);
+        assert_eq!(rename_scene(vec![key(Key::Enter)]), (Renaming::Done, "Escena 2".into()));
+        assert_eq!(rename_scene(click(pos2(300.0, 250.0))), (Renaming::Done, "Escena 2".into()));
+        assert_eq!(rename_scene(vec![key(Key::Escape)]).0, Renaming::Cancelled);
+    }
+
+    #[test]
+    fn the_name_of_a_source_can_have_spaces() {
+        let mut window = Window::new();
+        let (mut name, mut draft) = (String::from("Mi"), None);
+        // The box is clicked first, as it does not take the keyboard by itself.
+        let mut steps = vec![vec![], click(pos2(20.0, 10.0)), vec![key(Key::End)]];
+        steps.extend(" cam".chars().map(|letter| vec![Event::Text(letter.to_string())]));
+        for events in steps {
+            window.frame(events, |ui| {
+                // As the stage does: the name is kept without the spaces around it.
+                if let Some(new) = source_name_box(ui, &mut draft, 0, &name) {
+                    name = new.trim().to_string();
+                }
+            });
+        }
+        assert_eq!(name, "Mi cam");
+        // Another source shows its own name.
+        window.frame(vec![], |ui| {
+            source_name_box(ui, &mut draft, 1, "Juego");
+        });
+        assert_eq!(draft, Some((1, "Juego".into())));
+    }
 }

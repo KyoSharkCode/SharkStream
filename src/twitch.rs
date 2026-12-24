@@ -93,14 +93,18 @@ impl Twitch {
             match validate(&saved.access) {
                 Ok(Some(_)) => {}
                 // Expired: renewed.
-                Ok(None) => {
-                    if refresh_tokens(&tokens).is_err() {
+                Ok(None) => match refresh_tokens(&tokens) {
+                    Ok(()) => {}
+                    Err(Failure::SessionEnded) => {
                         log::warning("La sesión de Twitch caducó: hay que volver a conectar la cuenta");
                         forget(&tokens);
                         let _ = sender.send(Event::NotConnected);
                         return;
                     }
-                }
+                    // Twitch could not be reached or had a problem of its own: the
+                    // session may still be good, and is renewed when it is used.
+                    Err(failure) => log::warning(&format!("No se pudo renovar la sesión de Twitch: {failure}")),
+                },
                 // Without network the session is kept: it is checked again when it is used.
                 Err(error) => log::warning(&format!("No se pudo comprobar la sesión de Twitch: {error}")),
             }

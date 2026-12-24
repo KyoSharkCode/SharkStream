@@ -28,13 +28,14 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, pos2, vec2, Align, Color32, Layout, Rect, RichText, Stroke, StrokeKind, Ui};
 
-use sharkstream::i18n::{tr, trf};
+use sharkstream::i18n::{language, tr, trf, Language};
 use sharkstream::scenes::{Canvas, Collection, Placement, Transform};
 use sharkstream::settings::Settings;
 use sharkstream::twitch::Twitch;
 use sharkstream::{log, paths};
 
 use crate::engine::{Encoder, Engine, EngineError, Performance, Sound, FPS, HEIGHT, WIDTH};
+use crate::instance;
 use crate::stage::Stage;
 use crate::theme;
 use crate::widgets::{self, ButtonKind};
@@ -47,6 +48,15 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn small(text: impl Into<String>, color: Color32) -> RichText {
     RichText::new(text).font(theme::body(theme::TAM_TEXTO_PEQUENO)).color(color)
+}
+
+/// A number with `digits` decimals, written as in the language of the window.
+fn decimal(value: f64, digits: usize) -> String {
+    let text = format!("{value:.digits$}");
+    match language() {
+        Language::Spanish => text.replace('.', ","),
+        Language::English => text,
+    }
 }
 
 /// The lowest level the meters show, in dB: below it, silence.
@@ -119,8 +129,8 @@ pub struct SharkStreamApp {
     /// The window was asked to close during a recording or a stream: it closes
     /// once both have ended.
     close_when_done: bool,
-    /// The level shown by each meter (0 to 1), which falls slowly.
-    levels: [f32; 2],
+    /// The level shown by each meter (0 to 1, left and right), which falls slowly.
+    levels: [[f32; 2]; 2],
     last_frame: Instant,
     /// How the engine is doing, read once a second.
     performance: Performance,
@@ -161,6 +171,8 @@ impl SharkStreamApp {
             engine.start_sound(&settings.desktop_device, &settings.microphone_device);
             engine.set_volume(Sound::Desktop, settings.desktop_volume);
             engine.set_volume(Sound::Microphone, settings.microphone_volume);
+            engine.set_muted(Sound::Desktop, settings.desktop_muted);
+            engine.set_muted(Sound::Microphone, settings.microphone_muted);
             let encoder = engine.encoder();
             match encoder {
                 Some(encoder) => log::info(&format!("Codificador de video: {}", encoder.name())),
@@ -184,7 +196,7 @@ impl SharkStreamApp {
             live: Live::Off,
             notice: None,
             close_when_done: false,
-            levels: [0.0; 2],
+            levels: [[0.0; 2]; 2],
             last_frame: Instant::now(),
             performance: Performance::default(),
             performance_read: Instant::now() - Duration::from_secs(5),
@@ -252,10 +264,15 @@ impl SharkStreamApp {
 
     // ---- Closing ----
 
+    /// Whether something is being recorded or streamed.
+    fn busy(&self) -> bool {
+        !matches!(self.recording, Recording::Off) || !self.live.is_off()
+    }
+
     /// Closing the window during a recording or a stream first ends them (and
     /// saves the recording).
     fn guard_close(&mut self, ctx: &egui::Context) {
-        let busy = !matches!(self.recording, Recording::Off) || !self.live.is_off();
+        let busy = self.busy();
         if ctx.input(|input| input.viewport().close_requested()) && busy {
             log::info("Cerrar pedido durante una grabación o un directo: primero terminan");
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -276,9 +293,10 @@ impl SharkStreamApp {
         let Ok(engine) = &self.engine else { return };
         let fall = elapsed * METER_FALL_DB / -METER_FLOOR_DB;
         for (shown, sound) in self.levels.iter_mut().zip(Sound::ALL) {
-            let peak = engine.peak(sound);
-            let level = if peak.is_finite() { (1.0 - peak / METER_FLOOR_DB).clamp(0.0, 1.0) } else { 0.0 };
-            *shown = level.max(*shown - fall);
+            for (shown, peak) in shown.iter_mut().zip(engine.peaks(sound)) {
+                let level = if peak.is_finite() { (1.0 - peak / METER_FLOOR_DB).clamp(0.0, 1.0) } else { 0.0 };
+                *shown = level.max(*shown - fall);
+            }
         }
         if self.performance_read.elapsed() >= Duration::from_secs(1) {
             self.performance = engine.performance();
@@ -428,7 +446,7 @@ impl SharkStreamApp {
                     stat(ui, "CPU", format!("{:.0} %", performance.cpu), theme::TEXTO);
                     stat(ui, "fps", format!("{:.0}", performance.fps), theme::TEXTO);
                     let color = if lagged >= 0.5 { theme::AVISO } else { theme::TEXTO };
-                    stat(ui, tr("Retrasados", "Lagged"), format!("{lagged:.1} %"), color);
+                    stat(ui, tr("Retrasados", "Lagged"), format!("{} %", decimal(lagged, 1)), color);
                     if let Some(encoder) = self.encoder {
                         ui.label(small(encoder.name(), theme::TEXTO_SECUNDARIO));
                     }
@@ -758,18 +776,34 @@ impl Drop for SharkStreamApp {
 }
 
 impl eframe::App for SharkStreamApp {
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
+    /// What goes on whether the window is on screen or not: minimized, only this
+    /// runs, and the recording and the stream must be looked after all the same.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.follow_account();
         self.follow_recording();
         self.follow_stream();
-        self.guard_close(&ctx);
+        self.guard_close(ctx);
         self.update_levels();
-        if self.page == Page::Preview {
-            self.shortcuts(&ctx);
+        if let Ok(engine) = &self.engine {
+            engine.keep_awake(self.busy());
+        }
+        if instance::show_requested() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+        if ctx.input(|input| input.viewport().visible()) == Some(false) {
+            // Nobody sees the previews: the engine does not draw them meanwhile.
+            self.stop_previews();
         }
         // The meters, the clocks and the answers of Twitch move on their own.
         ctx.request_repaint_after(Duration::from_millis(33));
+    }
+
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        if self.page == Page::Preview {
+            self.shortcuts(&ctx);
+        }
 
         ui.painter().rect_filled(ui.max_rect(), 0.0, theme::FONDO);
         egui::Panel::top("cabecera")

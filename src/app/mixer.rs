@@ -6,7 +6,7 @@ use eframe::egui::{self, Align, Layout, RichText, Ui};
 use sharkstream::i18n::tr;
 use sharkstream::log;
 
-use super::{panel_frame, small, SharkStreamApp};
+use super::{decimal, panel_frame, small, SharkStreamApp};
 use crate::engine::Sound;
 use crate::theme;
 use crate::widgets::{self, ButtonKind};
@@ -41,7 +41,7 @@ impl SharkStreamApp {
         });
     }
 
-    fn strip(&mut self, ui: &mut Ui, sound: Sound, level: f32, meter_height: f32) {
+    fn strip(&mut self, ui: &mut Ui, sound: Sound, levels: [f32; 2], meter_height: f32) {
         let Ok(engine) = &self.engine else { return };
         let muted = engine.is_muted(sound);
         let volume = match sound {
@@ -49,6 +49,7 @@ impl SharkStreamApp {
             Sound::Microphone => &mut self.settings.microphone_volume,
         };
         let mut changed = false;
+        let mut toggled = false;
         egui::Frame::NONE
             .fill(theme::FONDO)
             .stroke(egui::Stroke::new(1.0, theme::BORDE))
@@ -65,14 +66,15 @@ impl SharkStreamApp {
                     let db = if *volume <= -60.0 {
                         "−∞ dB".to_string()
                     } else {
-                        format!("{:.1} dB", volume).replace('.', ",").replace('-', "−")
+                        format!("{} dB", decimal(f64::from(*volume), 1)).replace('-', "−")
                     };
                     ui.label(small(db, theme::TEXTO_SECUNDARIO));
                     ui.horizontal(|ui| {
                         ui.add_space((STRIP - 20.0 - 60.0) / 2.0);
-                        // Two bars, as stereo, and the volume beside them.
-                        widgets::vertical_meter(ui, meter_height, level, muted);
-                        widgets::vertical_meter(ui, meter_height, level * 0.96, muted);
+                        // Left and right, and the volume beside them.
+                        for level in levels {
+                            widgets::vertical_meter(ui, meter_height, level, muted);
+                        }
                         ui.add_space(6.0);
                         ui.spacing_mut().slider_width = meter_height;
                         let slider = egui::Slider::new(volume, -60.0..=0.0).vertical().show_value(false);
@@ -88,9 +90,17 @@ impl SharkStreamApp {
                     if widgets::button(ui, text, kind, true).clicked() {
                         log::info(&format!("{sound:?}: {}", if muted { "activado" } else { "silenciado" }));
                         engine.set_muted(sound, !muted);
+                        toggled = true;
                     }
                 });
             });
+        if toggled {
+            match sound {
+                Sound::Desktop => self.settings.desktop_muted = !muted,
+                Sound::Microphone => self.settings.microphone_muted = !muted,
+            }
+            self.settings.save();
+        }
         if changed {
             let db = match sound {
                 Sound::Desktop => self.settings.desktop_volume,

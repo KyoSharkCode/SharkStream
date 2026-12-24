@@ -37,6 +37,10 @@
 #define SPOUT_MAX_SENDERS 64
 /* How often the sender is looked at again, in nanoseconds. */
 #define SPOUT_CHECK_NS 250000000ULL
+/* When the shared picture cannot be opened, it is tried again after this long,
+ * and twice as long each time up to the longest wait. */
+#define SPOUT_RETRY_NS 500000000ULL
+#define SPOUT_RETRY_MAX_NS 32000000000ULL
 
 /* The start of the description of a sender, as it is in its shared memory. */
 struct spout_info {
@@ -58,6 +62,9 @@ struct spout_source {
 	gs_texture_t *texture;
 	bool reopen;
 	uint64_t last_check;
+	/* After failing to open the texture: when to try again, and the wait. */
+	uint64_t retry_at;
+	uint64_t retry_wait;
 	bool warned;
 };
 
@@ -203,7 +210,10 @@ static void spout_tick(void *data, float seconds)
 		spout->width = info.width;
 		spout->height = info.height;
 		spout->reopen = true;
+		spout->retry_wait = 0;
 		spout->warned = false;
+	} else if (!spout->texture && spout->retry_wait && now >= spout->retry_at) {
+		spout->reopen = true;
 	}
 }
 
@@ -221,9 +231,17 @@ static void spout_render(void *data, gs_effect_t *effect)
 #ifdef _WIN32
 		if (spout->handle) {
 			spout->texture = gs_texture_open_shared(spout->handle);
-			if (!spout->texture && !spout->warned) {
-				blog(LOG_WARNING, "[spout2] the shared picture of the sender could not be opened");
-				spout->warned = true;
+			if (spout->texture) {
+				spout->retry_wait = 0;
+			} else {
+				spout->retry_wait = spout->retry_wait ? spout->retry_wait * 2 : SPOUT_RETRY_NS;
+				if (spout->retry_wait > SPOUT_RETRY_MAX_NS)
+					spout->retry_wait = SPOUT_RETRY_MAX_NS;
+				spout->retry_at = os_gettime_ns() + spout->retry_wait;
+				if (!spout->warned) {
+					blog(LOG_WARNING, "[spout2] the shared picture of the sender could not be opened");
+					spout->warned = true;
+				}
 			}
 		}
 #endif

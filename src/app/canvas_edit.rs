@@ -331,7 +331,7 @@ impl SharkStreamApp {
             ui.ctx().set_cursor_icon(icon);
         }
 
-        // The box of the chosen source, drawn by the engine.
+        // The box of the chosen source, painted over the preview.
         let chosen = chosen_here.map(|index| (picture_of(stage, index), !stage.layers()[index].locked));
         paint_box(ui, rect, canvas, chosen);
         if let Some((index, at)) = menu {

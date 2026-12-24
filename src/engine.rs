@@ -222,6 +222,7 @@ pub struct Choice {
 
 /// Where the stream is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
 pub enum StreamState {
     Off,
     Connecting,
@@ -372,12 +373,13 @@ mod bridge {
         pub fn ss_stream_state() -> c_int;
         pub fn ss_stream_result(error: *mut *const c_char) -> c_int;
         pub fn ss_stream_stats(bytes: *mut u64, dropped: *mut c_int, total: *mut c_int);
+        pub fn ss_keep_awake(awake: bool);
         pub fn ss_engine_stop();
         pub fn ss_audio_start(desktop_id: *const c_char, microphone_id: *const c_char) -> c_int;
         pub fn ss_audio_set_muted(which: c_int, muted: bool);
         pub fn ss_audio_set_volume(which: c_int, volume: f32);
         pub fn ss_audio_muted(which: c_int) -> bool;
-        pub fn ss_audio_peak(which: c_int) -> f32;
+        pub fn ss_audio_peak(which: c_int, channel: c_int) -> f32;
         pub fn ss_video_encoder() -> *const c_char;
         pub fn ss_recording_start(folder: *const c_char, canvas: c_int, path: *mut c_char, path_size: usize) -> c_int;
         pub fn ss_recording_stop();
@@ -821,11 +823,18 @@ impl Engine {
         unsafe { bridge::ss_audio_muted(sound.index()) }
     }
 
-    /// The loudest peak of the last moment, in dB: from minus infinity
-    /// (silence) to 0 (the most there can be).
-    pub fn peak(&self, sound: Sound) -> f32 {
+    /// The loudest peak of the last moment on the left and on the right, in dB:
+    /// from minus infinity (silence) to 0 (the most there can be).
+    pub fn peaks(&self, sound: Sound) -> [f32; 2] {
         // SAFETY: the engine is running.
-        unsafe { bridge::ss_audio_peak(sound.index()) }
+        [0, 1].map(|channel| unsafe { bridge::ss_audio_peak(sound.index(), channel) })
+    }
+
+    /// Keeps the computer and its screen from going to sleep, or lets them
+    /// again. Always from the thread of the window: Windows keeps it per thread.
+    pub fn keep_awake(&self, awake: bool) {
+        // SAFETY: the engine is running.
+        unsafe { bridge::ss_keep_awake(awake) };
     }
 
     /// The video encoder that will be used, if there is any.
@@ -1068,9 +1077,11 @@ impl Engine {
 
     pub fn set_volume(&self, _sound: Sound, _db: f32) {}
 
-    pub fn peak(&self, _sound: Sound) -> f32 {
-        f32::NEG_INFINITY
+    pub fn peaks(&self, _sound: Sound) -> [f32; 2] {
+        [f32::NEG_INFINITY; 2]
     }
+
+    pub fn keep_awake(&self, _awake: bool) {}
 
     pub fn encoder(&self) -> Option<Encoder> {
         None

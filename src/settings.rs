@@ -24,6 +24,9 @@ pub struct Settings {
     /// The volume of the sound of the computer and of the microphone, in dB.
     pub desktop_volume: f32,
     pub microphone_volume: f32,
+    /// Whether each of them is muted: it stays so the next time.
+    pub desktop_muted: bool,
+    pub microphone_muted: bool,
     /// The canvas recorded: the vertical one instead of the horizontal one.
     pub record_vertical: bool,
     /// How the scenes change.
@@ -82,6 +85,8 @@ impl Default for Settings {
             stream_bitrate: 6000,
             desktop_volume: 0.0,
             microphone_volume: 0.0,
+            desktop_muted: false,
+            microphone_muted: false,
             record_vertical: false,
             transition: Transition::default(),
         }
@@ -137,6 +142,7 @@ mod tests {
         assert_eq!(settings.monitor, "pantalla-2");
         assert_eq!(settings.stream_bitrate, 6000);
         assert_eq!(settings.desktop_device, "");
+        assert!(!settings.microphone_muted);
     }
 
     #[test]
@@ -157,7 +163,12 @@ mod tests {
 
     #[test]
     fn round_trip() {
-        let settings = Settings { microphone_device: "{mic}".into(), stream_bitrate: 4500, ..Default::default() };
+        let settings = Settings {
+            microphone_device: "{mic}".into(),
+            microphone_muted: true,
+            stream_bitrate: 4500,
+            ..Default::default()
+        };
         let text = serde_json::to_string(&settings).unwrap();
         assert_eq!(Settings::parse(&text), settings);
     }
