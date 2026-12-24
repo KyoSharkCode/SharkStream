@@ -89,8 +89,15 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
   2 s). Codificadores propios, aparte de los de la grabación.
 - Dispositivos de sonido: se eligen en Ajustes. Las listas salen de las propiedades de
   las propias fuentes (`ss_list`). Vacío significa «el de Windows».
-- Lienzos: el horizontal es el lienzo principal del motor (1920 × 1080, el que mezcla el
-  sonido); el vertical (1080 × 1920) lo crea el puente con `obs_canvas_create_private`
+- Resolución (`Resolution` en `src/settings.rs`): 1080p o 2K, por separado para la grabación y el
+  directo. Los lienzos miden lo que la mayor de las dos (`canvas_resolution`, `engine::canvas_size`);
+  la que es menor se reduce en la tarjeta (`give_picture` en el puente). Se cambia sin reiniciar
+  el motor (`ss_canvas_resize`), nunca durante una grabación o un directo, y después hay que
+  recolocar las capas (`Stage::place_all`). Los codificadores se crean de nuevo si cambia su
+  imagen: uno ya iniciado no la acepta. El directo va por RTMP en H.264; el 2K oficial de Twitch
+  es con su emisión mejorada, que está por hacer.
+- Lienzos: el horizontal es el lienzo principal del motor (1920 × 1080 o 2560 × 1440, el que
+  mezcla el sonido); el vertical (lo mismo, de pie) lo crea el puente con `obs_canvas_create_private`
   (`ACTIVATE | SCENE_REF`, sin `MIX_AUDIO`, para no mezclar el sonido dos veces). Cada
   vista previa dibuja su lienzo (`obs_render_canvas_texture_src_color_only` para el
   vertical). La grabación toma el vídeo del lienzo elegido (`obs_canvas_get_video`); el
@@ -104,6 +111,19 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
   (`obs_sceneitem_addref`) y las devuelve antes de cerrar el motor. En la lista, la
   primera fuente es la de delante; el motor cuenta desde la de atrás. Las escenas
   guardadas antes del lienzo vertical se leen igual: sus fuentes quedan solo en H.
+- Una fuente en varias escenas (`Layer::shared`): las capas con el mismo número, distinto de 0, son
+  una sola fuente del motor (`ss_source_share`, una referencia por escena). En el archivo, cada una
+  repite el nombre y los ajustes; `Collection::fixed` las iguala al leer, y `Stage` cambia todas a la
+  vez (`for_each_sharing`). El sitio, el recorte y H/V son de cada capa.
+- Importar y exportar (`src/import.rs`, `src/app/import_export.rs`): lee las escenas exportadas por
+  SharkStream (`format: sharkstream-escenas`) y el JSON de escenas de OBS, que se programó leyendo
+  `obs-scene.c`. Siempre añade, nunca sustituye. Lo que no puede venir va en `left_out` y lo que hay
+  que revisar en `to_check`, y se cuenta en un diálogo. Los grupos y las escenas dentro de escenas se
+  deshacen en sus fuentes. Las claves del avatar (`spoutsenders`) no están comprobadas con un archivo
+  real. Al añadir un tipo de fuente o los filtros, hay que traerlos también aquí.
+- Sitio pendiente (`src/pending.rs`, `Layer::pending`): el otro programa coloca según el tamaño de la
+  imagen, que no se sabe hasta que la fuente se ve. Mientras, va un sitio aproximado; `Stage::settle`
+  lo resuelve desde `App::logic` cuando el motor da el tamaño, y mover la fuente a mano lo anula.
 - Tipos de capa: avatar por Spout2 (`sharkstream_spout2`, nuestra), pantalla
   (`monitor_capture`), ventana (`window_capture`), juego (`game_capture`), cámara
   (`dshow_input`), imagen (`image_source`) y web (`browser_source`). Las opciones de
@@ -171,7 +191,8 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
   sistema de iconos de la familia, con borde coral y ondas de emisión). Va en el `.exe`
   (`winresource`, en `build.rs`) y en la ventana.
 - `SharkStream.exe --probar-motor` arranca el motor sin ventana, monta una escena con una
-  fuente de cada tipo (sin guardar nada), prepara un desvanecido, graba tres segundos de cada lienzo y falla si el archivo no
+  fuente de cada tipo (sin guardar nada), comparte una entre dos escenas, exporta e importa,
+  prepara un desvanecido, graba tres segundos de cada lienzo (también en 2K y reducido a 1080p) y falla si el archivo no
   queda escrito o si el registro tiene algún error; lo ejecuta el
   flujo de GitHub (allí no hay GPU: graba con x264). Aquí (Linux) solo se puede comprobar
   con `cargo test` y `cargo check --target x86_64-pc-windows-gnu`.
@@ -181,6 +202,7 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
   grabación y las barras), `live.rs` (directo y cuenta), `stream_info.rs` (título, categoría y
   etiquetas), `activity_panel.rs` (la actividad), `remote.rs` (el Stream Deck), `mixer.rs` (mezclador),
   `scenes_panel.rs` (escenas y fuentes a la izquierda, la fuente elegida a la derecha),
+  `import_export.rs` (traer y guardar escenas),
   `settings_page.rs` (Ajustes), `updates.rs` (el aviso de versión nueva) y `about.rs` («Acerca de», al final de los Ajustes; sin
   Ko-fi, que en la familia solo va en SharkTools y en las webs). Lo que sigue pasando con la ventana minimizada (el directo,
   la grabación, el cierre, la cuenta) va en `App::logic`, no en `App::ui`: minimizada, eframe
@@ -275,6 +297,7 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
   Lleva también la puesta al día con la familia SharkTools: carpeta de datos, aspecto,
   idiomas y actualización.
 - 0.1.4: Twitch desde la aplicación: título, categoría y etiquetas, y la actividad del canal. Y el plugin para Stream Deck.
+- 0.1.5: importar y exportar escenas, la misma fuente en varias escenas y 2K para la grabación y el directo.
 - Mientras se trabaja en la siguiente, la versión lleva `-dev` (por ejemplo
   `0.1.3-dev`); la compilación no deja publicar una versión `-dev`.
 

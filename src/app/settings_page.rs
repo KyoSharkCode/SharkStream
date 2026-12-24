@@ -6,10 +6,10 @@ use eframe::egui::{self, Align, Layout, RichText, Ui};
 
 use sharkstream::i18n::{set_language, tr, trf};
 use sharkstream::log;
-use sharkstream::settings::{LanguageChoice, Transition, TransitionKind, STREAM_BITRATES};
+use sharkstream::settings::{LanguageChoice, Resolution, Transition, TransitionKind, STREAM_BITRATES};
 
 use super::live::Account;
-use super::{about, open_page, small, Page, SharkStreamApp};
+use super::{about, open_page, small, Notice, Page, SharkStreamApp};
 use crate::engine::{Choice, Sound};
 use crate::theme;
 use crate::widgets::{self, ButtonKind, Direction};
@@ -32,6 +32,8 @@ pub struct Lists {
 enum Change {
     Device(Sound, String),
     Bitrate(u32),
+    RecordResolution(Resolution),
+    StreamResolution(Resolution),
     Transition(Transition),
 }
 
@@ -64,6 +66,7 @@ impl SharkStreamApp {
                     self.language_section(ui);
                     self.sound_section(ui, &mut changes);
                     self.transition_section(ui, &mut changes);
+                    self.recording_section(ui, &mut changes);
                     self.stream_section(ui, &mut changes);
                     self.account_section(ui);
                     self.stream_deck_section(ui);
@@ -99,6 +102,25 @@ impl SharkStreamApp {
                 }
             }
             Change::Bitrate(kbps) => self.settings.stream_bitrate = kbps,
+            Change::RecordResolution(_) | Change::StreamResolution(_) => {
+                let mut settings = self.settings.clone();
+                match change {
+                    Change::RecordResolution(resolution) => settings.record_resolution = resolution,
+                    Change::StreamResolution(resolution) => settings.stream_resolution = resolution,
+                    _ => {}
+                }
+                let resized = engine.resize_canvases(settings.canvas_resolution());
+                if let Some(stage) = &self.stage {
+                    stage.place_all(engine);
+                }
+                if !resized {
+                    self.notice = Some(Notice::Failed(
+                        tr("No se pudo cambiar la resolución.", "The resolution could not be changed.").into(),
+                    ));
+                    return;
+                }
+                self.settings = settings;
+            }
             Change::Transition(transition) => {
                 // Saved and given to the engine by settings_page, once the mouse lets go.
                 self.settings.transition = transition;
@@ -278,12 +300,68 @@ impl SharkStreamApp {
         });
     }
 
+    fn recording_section(&self, ui: &mut Ui, changes: &mut Vec<Change>) {
+        card(ui, tr("Grabación", "Recording"), |ui| {
+            if let Some(chosen) = self.resolution_row(ui, self.settings.record_resolution) {
+                changes.push(Change::RecordResolution(chosen));
+            }
+            ui.label(small(
+                tr(
+                    "Grabar en 2K ocupa más espacio y da más trabajo a la tarjeta gráfica.",
+                    "Recording in 2K takes more space and gives the graphics card more work.",
+                ),
+                theme::TEXTO_SECUNDARIO,
+            ));
+        });
+    }
+
+    /// The sizes a video can have. Returns the one chosen, if it changed.
+    fn resolution_row(&self, ui: &mut Ui, current: Resolution) -> Option<Resolution> {
+        let mut chosen = None;
+        let busy = self.busy();
+        row(ui, tr("Resolución", "Resolution"), |ui| {
+            ui.add_enabled_ui(!busy, |ui| {
+                for (resolution, name) in
+                    [(Resolution::FullHd, "1080p (1920 × 1080)"), (Resolution::TwoK, "2K (2560 × 1440)")]
+                {
+                    if widgets::tab(ui, name, current == resolution).clicked() && current != resolution {
+                        chosen = Some(resolution);
+                    }
+                }
+            });
+        });
+        if busy {
+            ui.label(small(
+                tr(
+                    "No se puede cambiar durante una grabación o un directo.",
+                    "It cannot be changed during a recording or a stream.",
+                ),
+                theme::AVISO,
+            ));
+        }
+        chosen
+    }
+
     fn stream_section(&self, ui: &mut Ui, changes: &mut Vec<Change>) {
         card(ui, tr("Directo", "Stream"), |ui| {
+            if let Some(chosen) = self.resolution_row(ui, self.settings.stream_resolution) {
+                changes.push(Change::StreamResolution(chosen));
+            }
+            if self.settings.stream_resolution == Resolution::TwoK {
+                ui.label(small(
+                    tr(
+                        "Twitch ofrece el 2K con un modo de emisión que SharkStream todavía no tiene: puede que rechace el directo o que no se vea bien. Haz antes un directo corto de prueba.",
+                        "Twitch offers 2K through a broadcasting mode SharkStream does not have yet: it may refuse the stream, or it may not look right. Do a short test stream first.",
+                    ),
+                    theme::AVISO,
+                ));
+                ui.add_space(4.0);
+            }
             row(ui, tr("Calidad", "Quality"), |ui| {
                 let label = |kbps: u32| {
                     let note = match kbps {
                         6000 => tr(" (la que recomienda Twitch)", " (the one Twitch recommends)"),
+                        k if k > 6000 => tr(" (más de lo recomendado, para 2K)", " (more than recommended, for 2K)"),
                         k if k <= 3000 => tr(" (para conexiones lentas)", " (for slow connections)"),
                         _ => "",
                     };

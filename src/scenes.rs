@@ -6,10 +6,13 @@
 //! vertical) at once, and each of its sources exists once, with its own
 //! visibility and place on each canvas.
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::i18n::tr;
+use crate::pending::PendingPlace;
 use crate::{log, paths};
 
 /// The size of a new web page, in pixels: the one overlays are made for.
@@ -298,6 +301,19 @@ pub struct Layer {
     /// It cannot be moved by mistake.
     #[serde(default)]
     pub locked: bool,
+    /// The layers with the same number (in any scene) show one and the same
+    /// source: its name and its settings are common, its places are not. 0: the
+    /// source is only of this layer.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub shared: u32,
+    /// Its place on the horizontal canvas, brought from another program, until
+    /// the size of its picture is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending: Option<PendingPlace>,
+}
+
+fn is_zero(number: &u32) -> bool {
+    *number == 0
 }
 
 fn full() -> Placement {
@@ -317,6 +333,16 @@ impl Layer {
             transform_h: Transform::default(),
             transform_v: Transform::default(),
             locked: false,
+            shared: 0,
+            pending: None,
+        }
+    }
+
+    /// Finds out its place on the horizontal canvas, now that its picture is
+    /// known to be `size`. Nothing to do if it had it already.
+    pub fn settle(&mut self, size: (u32, u32)) {
+        if let Some(pending) = self.pending.take() {
+            (self.placement_h, self.transform_h) = pending.settle(size, self.transform_h.crop);
         }
     }
 
@@ -414,10 +440,45 @@ impl Collection {
         }
     }
 
-    /// Makes sure the current scene exists.
-    fn fixed(mut self) -> Collection {
+    /// Makes sure the current scene exists and that the layers that share a
+    /// source say the same about it.
+    pub(crate) fn fixed(mut self) -> Collection {
         self.current = self.current.min(self.scenes.len().saturating_sub(1));
+        let mut sources: HashMap<u32, (Kind, String, Value)> = HashMap::new();
+        for layer in self.scenes.iter_mut().flat_map(|scene| &mut scene.layers).filter(|layer| layer.shared != 0) {
+            let first =
+                sources.entry(layer.shared).or_insert_with(|| (layer.kind, layer.name.clone(), layer.settings.clone()));
+            if first.0 == layer.kind {
+                (layer.name, layer.settings) = (first.1.clone(), first.2.clone());
+            } else {
+                layer.shared = 0;
+            }
+        }
         self
+    }
+
+    /// The highest number in use for a shared source.
+    pub fn last_shared(&self) -> u32 {
+        self.scenes.iter().flat_map(|scene| &scene.layers).map(|layer| layer.shared).max().unwrap_or(0)
+    }
+
+    /// The scenes as a file to keep or to give, readable by [`crate::import`].
+    /// Without `links`, the addresses of the web pages are left out: those of
+    /// the overlays usually carry the key of their owner.
+    pub fn export(&self, links: bool) -> String {
+        let mut scenes = self.scenes.clone();
+        if !links {
+            for layer in scenes.iter_mut().flat_map(|scene| &mut scene.layers) {
+                if let (Kind::Browser, Some(settings)) = (layer.kind, layer.settings.as_object_mut()) {
+                    // The style can have addresses inside too.
+                    for key in ["url", "local_file", "css"] {
+                        settings.remove(key);
+                    }
+                }
+            }
+        }
+        let file = json!({ "format": EXPORT_FORMAT, "scenes": scenes });
+        serde_json::to_string_pretty(&file).unwrap_or_default()
     }
 
     pub fn save(&self) {
@@ -437,6 +498,9 @@ impl Collection {
         }
     }
 }
+
+/// What a file of exported scenes says it is.
+pub const EXPORT_FORMAT: &str = "sharkstream-escenas";
 
 /// A name not used yet among `taken`: `base`, or `base 2`, `base 3`…
 pub fn free_name<'a>(base: &str, taken: impl Iterator<Item = &'a str> + Clone) -> String {
@@ -543,6 +607,29 @@ mod tests {
         let layer = Layer::new(Kind::Game, "Juego".into());
         assert!(layer.visible(Canvas::Horizontal) && layer.visible(Canvas::Vertical));
         assert_ne!(layer.placement(Canvas::Horizontal), layer.placement(Canvas::Vertical));
+    }
+
+    #[test]
+    fn layers_that_share_a_source_say_the_same() {
+        let layer = |kind, name: &str, shared| Layer { shared, ..Layer::new(kind, name.into()) };
+        let scene = |layers| Scene { name: "Escena".into(), layers };
+        let mut camera = layer(Kind::Camera, "Cámara", 3);
+        camera.settings = json!({ "video_device_id": "una" });
+        let collection = Collection {
+            scenes: vec![
+                scene(vec![camera.clone()]),
+                scene(vec![layer(Kind::Camera, "Otra", 3), layer(Kind::Image, "Logo", 3)]),
+            ],
+            current: 0,
+        };
+        assert_eq!(collection.last_shared(), 3);
+        let fixed = Collection::parse(&serde_json::to_string(&collection).unwrap()).unwrap();
+        let second = &fixed.scenes[1].layers;
+        assert_eq!((second[0].name.as_str(), &second[0].settings), ("Cámara", &camera.settings));
+        // Not the same kind: it was not the same source.
+        assert_eq!((second[1].shared, second[1].name.as_str()), (0, "Logo"));
+        // A source of one layer is saved as before.
+        assert!(!serde_json::to_string(&layer(Kind::Image, "Logo", 0)).unwrap().contains("shared"));
     }
 
     #[test]

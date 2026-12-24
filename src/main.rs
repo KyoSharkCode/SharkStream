@@ -12,7 +12,8 @@ mod widgets;
 use std::process::ExitCode;
 
 use sharkstream::scenes::{Canvas, Collection, Kind};
-use sharkstream::{i18n, log, paths};
+use sharkstream::settings::Resolution;
+use sharkstream::{i18n, import, log, paths};
 
 /// Starts the engine without a window, shows the screen, records a few seconds
 /// and closes: the test the build runs to know the engine works. The result is
@@ -95,7 +96,7 @@ fn identify() {
 }
 
 fn test_engine() -> ExitCode {
-    let engine = match engine::Engine::start() {
+    let engine = match engine::Engine::start(Resolution::FullHd) {
         Ok(engine) => engine,
         Err(error) => {
             log::error(&format!("PRUEBA DEL MOTOR: no arrancó ({})", error.message()));
@@ -121,6 +122,7 @@ fn test_engine() -> ExitCode {
         let transform = sharkstream::scenes::Transform { crop, flip_h: true, ..Default::default() };
         stage.arrange(&engine, 0, Canvas::Vertical, placement, transform);
     }
+    test_shared_sources(&engine, &mut stage);
     // A fade, the transition by default (if it cannot be made, the log has the error).
     engine.configure_transition(&sharkstream::settings::Transition::default());
     engine.start_sound("", "");
@@ -133,8 +135,16 @@ fn test_engine() -> ExitCode {
         Some(encoder) => log::info(&format!("PRUEBA DEL MOTOR: codificador {}", encoder.name())),
         None => log::error("PRUEBA DEL MOTOR: sin codificador de video"),
     }
-    // Each canvas, one after the other.
-    let recorded = test_recording(&engine, Canvas::Horizontal).and_then(|()| test_recording(&engine, Canvas::Vertical));
+    // Each canvas, one after the other; then the canvases go to 2K, recorded as
+    // they are and scaled down.
+    let recorded = test_recording(&engine, Canvas::Horizontal, Resolution::FullHd)
+        .and_then(|()| {
+            let done = engine.resize_canvases(Resolution::TwoK);
+            stage.place_all(&engine);
+            done.then_some(()).ok_or_else(|| "los lienzos no pasaron a 2K".to_string())
+        })
+        .and_then(|()| test_recording(&engine, Canvas::Horizontal, Resolution::TwoK))
+        .and_then(|()| test_recording(&engine, Canvas::Vertical, Resolution::FullHd));
     stage.release(&engine);
     drop(engine);
     if let Err(problem) = recorded {
@@ -150,13 +160,34 @@ fn test_engine() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// One source in two scenes, separated afterwards; and the scenes exported and
+/// brought back. Ends in the first scene.
+fn test_shared_sources(engine: &engine::Engine, stage: &mut stage::Stage) {
+    stage.add_scene(engine);
+    let shared = stage.add_shared(engine, 0, 0);
+    let scenes = stage.also_in(0).len();
+    let separated = shared.and_then(|()| stage.separate(engine, 0));
+    if separated.is_err() || scenes != 1 || !stage.also_in(0).is_empty() || !stage.layer_works(0) {
+        log::error("PRUEBA DEL MOTOR: una fuente no se pudo compartir entre dos escenas");
+    }
+    match import::read(&stage.export(true)) {
+        Ok(imported) => stage.import(engine, imported.scenes),
+        Err(error) => log::error(&format!("PRUEBA DEL MOTOR: {}", error.message())),
+    }
+    stage.settle(engine);
+    log::info(&format!("PRUEBA DEL MOTOR: {} escenas tras exportar e importar", stage.scenes().len()));
+    stage.select_scene(engine, 0);
+}
+
 /// Records three seconds of `canvas` into the data folder and checks the file
 /// is there.
-fn test_recording(engine: &engine::Engine, canvas: Canvas) -> Result<(), String> {
+fn test_recording(engine: &engine::Engine, canvas: Canvas, resolution: Resolution) -> Result<(), String> {
     use std::time::{Duration, Instant};
 
     let folder = paths::data_dir().join("prueba-de-grabacion");
-    let file = engine.start_recording(&folder, canvas).map_err(|error| format!("{canvas:?}: {}", error.message()))?;
+    let file = engine
+        .start_recording(&folder, canvas, resolution)
+        .map_err(|error| format!("{canvas:?}: {}", error.message()))?;
     std::thread::sleep(Duration::from_secs(3));
     engine.stop_recording();
     let waiting = Instant::now();
@@ -169,7 +200,7 @@ fn test_recording(engine: &engine::Engine, canvas: Canvas) -> Result<(), String>
     engine.recording_end().map_err(|error| error.message())?;
     let size =
         std::fs::metadata(&file).map(|data| data.len()).map_err(|error| format!("{}: {error}", file.display()))?;
-    log::info(&format!("PRUEBA DEL MOTOR: grabación {canvas:?} de {size} bytes en {}", file.display()));
+    log::info(&format!("PRUEBA DEL MOTOR: grabación {canvas:?} {resolution:?} de {size} bytes en {}", file.display()));
     let _ = std::fs::remove_dir_all(&folder);
     if size == 0 {
         return Err("el archivo quedó vacío".into());

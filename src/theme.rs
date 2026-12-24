@@ -20,6 +20,9 @@ pub const BORDE: Color32 = Color32::from_rgb(0x2C, 0x31, 0x40);
 /// Around the previews.
 pub const VISOR_FONDO: Color32 = Color32::from_rgb(0x0B, 0x0C, 0x10);
 
+/// Over the window, behind a dialog.
+pub const VELO: Color32 = Color32::from_black_alpha(0x99);
+
 // Text (never pure white: easier on the eyes).
 pub const TEXTO: Color32 = Color32::from_rgb(0xE6, 0xE8, 0xEE);
 pub const TEXTO_SECUNDARIO: Color32 = Color32::from_rgb(0x9A, 0xA3, 0xB5);

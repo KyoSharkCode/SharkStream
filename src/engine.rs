@@ -3,14 +3,35 @@
 //! There is one engine per process. It captures, composes the scene, encodes
 //! and sends; the application only tells it what to do.
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use sharkstream::i18n::{tr, trf};
 use sharkstream::log;
 use sharkstream::scenes::{Canvas, Placement, Transform};
+use sharkstream::settings::Resolution;
 
-/// The canvas of this first version: Full HD at 60 frames per second.
-pub const WIDTH: u32 = 1920;
-pub const HEIGHT: u32 = 1080;
 pub const FPS: u32 = 60;
+
+/// The size of the horizontal canvas; the vertical one is the same the other way
+/// round. There is one engine per process, and it is asked all over the window.
+static WIDTH: AtomicU32 = AtomicU32::new(1920);
+static HEIGHT: AtomicU32 = AtomicU32::new(1080);
+
+/// Width and height of a canvas, in pixels.
+pub fn canvas_size(canvas: Canvas) -> (u32, u32) {
+    let (width, height) = (WIDTH.load(Ordering::Relaxed), HEIGHT.load(Ordering::Relaxed));
+    match canvas {
+        Canvas::Horizontal => (width, height),
+        Canvas::Vertical => (height, width),
+    }
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn set_canvas_size(resolution: Resolution) {
+    let (width, height) = resolution.size(Canvas::Horizontal);
+    WIDTH.store(width, Ordering::Relaxed);
+    HEIGHT.store(height, Ordering::Relaxed);
+}
 
 /// Why the engine could not start.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -321,6 +342,7 @@ mod bridge {
             fps: u32,
             detail: *mut c_int,
         ) -> c_int;
+        pub fn ss_canvas_resize(width: u32, height: u32) -> c_int;
         pub fn ss_engine_version() -> *const c_char;
         pub fn ss_type_exists(kind: *const c_char) -> bool;
         pub fn ss_scene_create(canvas: c_int, name: *const c_char) -> *mut c_void;
@@ -335,6 +357,7 @@ mod bridge {
         ) -> bool;
         pub fn ss_scene_destroy(canvas: c_int, scene: *mut c_void);
         pub fn ss_source_create(kind: *const c_char, name: *const c_char, settings_json: *const c_char) -> *mut c_void;
+        pub fn ss_source_share(source: *mut c_void) -> *mut c_void;
         pub fn ss_source_release(source: *mut c_void);
         pub fn ss_layer_add(scene: *mut c_void, source: *mut c_void) -> *mut c_void;
         pub fn ss_layer_remove(layer: *mut c_void);
@@ -368,7 +391,7 @@ mod bridge {
         pub fn ss_performance(cpu: *mut f64, fps: *mut f64, lagged: *mut u32, total: *mut u32);
         pub fn ss_list(kind: c_int, item: ItemFn, param: *mut c_void);
         pub fn ss_audio_set_device(which: c_int, device_id: *const c_char);
-        pub fn ss_stream_start(key: *const c_char, bitrate: c_int) -> c_int;
+        pub fn ss_stream_start(key: *const c_char, width: u32, height: u32, bitrate: c_int) -> c_int;
         pub fn ss_stream_stop();
         pub fn ss_stream_state() -> c_int;
         pub fn ss_stream_result(error: *mut *const c_char) -> c_int;
@@ -381,7 +404,14 @@ mod bridge {
         pub fn ss_audio_muted(which: c_int) -> bool;
         pub fn ss_audio_peak(which: c_int, channel: c_int) -> f32;
         pub fn ss_video_encoder() -> *const c_char;
-        pub fn ss_recording_start(folder: *const c_char, canvas: c_int, path: *mut c_char, path_size: usize) -> c_int;
+        pub fn ss_recording_start(
+            folder: *const c_char,
+            canvas: c_int,
+            width: u32,
+            height: u32,
+            path: *mut c_char,
+            path_size: usize,
+        ) -> c_int;
         pub fn ss_recording_stop();
         pub fn ss_recording_active() -> bool;
         pub fn ss_recording_result(error: *mut *const c_char) -> c_int;
@@ -420,8 +450,9 @@ unsafe extern "C" fn on_engine_log(
 
 #[cfg(windows)]
 impl Engine {
-    /// Starts the engine installed around the executable.
-    pub fn start() -> Result<Engine, EngineError> {
+    /// Starts the engine installed around the executable, with its canvases at
+    /// `resolution`.
+    pub fn start(resolution: Resolution) -> Result<Engine, EngineError> {
         use std::ffi::{CStr, CString};
 
         use sharkstream::i18n::{language, Language};
@@ -447,6 +478,7 @@ impl Engine {
 
         log::info(&format!("Motor en {}", base.display()));
         let mut detail = 0;
+        let (width, height) = resolution.size(Canvas::Horizontal);
         // SAFETY: the texts live during the call; the engine is started once,
         // from the main thread, and stopped when `Engine` is dropped.
         let result = unsafe {
@@ -455,8 +487,8 @@ impl Engine {
                 locale.as_ptr(),
                 config.as_ptr(),
                 base_text.as_ptr(),
-                WIDTH,
-                HEIGHT,
+                width,
+                height,
                 FPS,
                 &mut detail,
             )
@@ -476,8 +508,28 @@ impl Engine {
 
         // SAFETY: a static text of libobs, ended in zero.
         let version = unsafe { CStr::from_ptr(bridge::ss_engine_version()) }.to_string_lossy().into_owned();
-        log::info(&format!("Motor en marcha: libobs {version}, {WIDTH}x{HEIGHT} a {FPS} fps"));
+        log::info(&format!("Motor en marcha: libobs {version}, {width}x{height} a {FPS} fps"));
+        set_canvas_size(resolution);
         Ok(Engine { version })
+    }
+
+    /// Gives the canvases another size, never during a recording or a stream.
+    /// The layers must be placed again afterwards. `false`: they stay as they
+    /// were.
+    pub fn resize_canvases(&self, resolution: Resolution) -> bool {
+        let (width, height) = resolution.size(Canvas::Horizontal);
+        if canvas_size(Canvas::Horizontal) == (width, height) {
+            return true;
+        }
+        // SAFETY: the engine is running.
+        let result = unsafe { bridge::ss_canvas_resize(width, height) };
+        if result != 0 {
+            log::error(&format!("No se pudo cambiar el lienzo a {width}x{height}: código {result}"));
+            return false;
+        }
+        log::info(&format!("Lienzo a {width}x{height}"));
+        set_canvas_size(resolution);
+        true
     }
 }
 
@@ -546,6 +598,14 @@ impl Engine {
         let (kind, name, settings) = (text(kind), text(name), text(&settings.to_string()));
         // SAFETY: the engine is running; the texts live during the call.
         let source = unsafe { bridge::ss_source_create(kind.as_ptr(), name.as_ptr(), settings.as_ptr()) };
+        (!source.is_null()).then_some(SourceHandle(source))
+    }
+
+    /// The same source once more, for another scene: each one is given back
+    /// with [`Engine::release_source`].
+    pub fn share_source(&self, source: SourceHandle) -> Option<SourceHandle> {
+        // SAFETY: a source of this engine.
+        let source = unsafe { bridge::ss_source_share(source.0) };
         (!source.is_null()).then_some(SourceHandle(source))
     }
 
@@ -745,15 +805,17 @@ impl Engine {
         devices
     }
 
-    /// Goes live on Twitch with `key`, at `bitrate` kbps. Connecting takes a
-    /// moment: see [`Engine::stream_state`].
-    pub fn start_stream(&self, key: &str, bitrate: u32) -> Result<(), StreamError> {
+    /// Goes live on Twitch with `key`: the horizontal canvas at `resolution`
+    /// and `bitrate` kbps. Connecting takes a moment: see
+    /// [`Engine::stream_state`].
+    pub fn start_stream(&self, key: &str, resolution: Resolution, bitrate: u32) -> Result<(), StreamError> {
         let key = text(key);
+        let (width, height) = resolution.size(Canvas::Horizontal);
         // SAFETY: the engine is running; the text lives during the call.
-        let result = unsafe { bridge::ss_stream_start(key.as_ptr(), bitrate as i32) };
+        let result = unsafe { bridge::ss_stream_start(key.as_ptr(), width, height, bitrate as i32) };
         match result {
             bridge::OK => {
-                log::info(&format!("Conectando con Twitch a {bitrate} kbps"));
+                log::info(&format!("Conectando con Twitch: {width}x{height} a {bitrate} kbps"));
                 Ok(())
             }
             bridge::STREAM_NO_ENCODER => Err(StreamError::NoEncoder),
@@ -849,11 +911,13 @@ impl Engine {
         Encoder::from_id(&id)
     }
 
-    /// Starts recording into `folder` (created if missing). Returns the file.
+    /// Starts recording `canvas` at `resolution` into `folder` (created if
+    /// missing). Returns the file.
     pub fn start_recording(
         &self,
         folder: &std::path::Path,
         canvas: Canvas,
+        resolution: Resolution,
     ) -> Result<std::path::PathBuf, RecordingError> {
         use std::ffi::{c_char, CStr, CString};
 
@@ -864,9 +928,18 @@ impl Engine {
         let folder_text = CString::new(sharkstream::paths::for_engine(folder))
             .map_err(|_| RecordingError::Folder(folder.display().to_string()))?;
         let mut path = vec![0 as c_char; 2048];
+        let (width, height) = resolution.size(canvas);
         // SAFETY: the engine is running; `path` has the size given.
-        let result =
-            unsafe { bridge::ss_recording_start(folder_text.as_ptr(), canvas.index(), path.as_mut_ptr(), path.len()) };
+        let result = unsafe {
+            bridge::ss_recording_start(
+                folder_text.as_ptr(),
+                canvas.index(),
+                width,
+                height,
+                path.as_mut_ptr(),
+                path.len(),
+            )
+        };
         match result {
             bridge::OK => {
                 // SAFETY: the bridge wrote a text ended in zero.
@@ -876,7 +949,7 @@ impl Engine {
                     Some(name) => folder.join(name),
                     None => std::path::PathBuf::from(&path),
                 };
-                log::info(&format!("Grabando en {}", file.display()));
+                log::info(&format!("Grabando {width}x{height} en {}", file.display()));
                 Ok(file)
             }
             bridge::RECORDING_NO_ENCODER => Err(RecordingError::NoEncoder),
@@ -970,9 +1043,13 @@ impl Drop for Engine {
 
 #[cfg(not(windows))]
 impl Engine {
-    pub fn start() -> Result<Engine, EngineError> {
+    pub fn start(_resolution: Resolution) -> Result<Engine, EngineError> {
         log::warning("El motor solo existe para Windows");
         Err(EngineError::Unsupported)
+    }
+
+    pub fn resize_canvases(&self, _resolution: Resolution) -> bool {
+        true
     }
 
     pub fn start_sound(&self, _desktop: &str, _microphone: &str) {}
@@ -1000,6 +1077,10 @@ impl Engine {
     pub fn destroy_scene(&self, _canvas: Canvas, _scene: SceneHandle) {}
 
     pub fn create_source(&self, _kind: &str, _name: &str, _settings: &serde_json::Value) -> Option<SourceHandle> {
+        None
+    }
+
+    pub fn share_source(&self, _source: SourceHandle) -> Option<SourceHandle> {
         None
     }
 
@@ -1051,7 +1132,7 @@ impl Engine {
         Performance::default()
     }
 
-    pub fn start_stream(&self, _key: &str, _bitrate: u32) -> Result<(), StreamError> {
+    pub fn start_stream(&self, _key: &str, _resolution: Resolution, _bitrate: u32) -> Result<(), StreamError> {
         Err(StreamError::NoEncoder)
     }
 
@@ -1091,6 +1172,7 @@ impl Engine {
         &self,
         _folder: &std::path::Path,
         _canvas: Canvas,
+        _resolution: Resolution,
     ) -> Result<std::path::PathBuf, RecordingError> {
         Err(RecordingError::NoEncoder)
     }

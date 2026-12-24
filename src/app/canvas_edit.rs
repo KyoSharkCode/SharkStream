@@ -15,7 +15,7 @@ use eframe::egui::{self, pos2, CursorIcon, Pos2, Rect, Ui};
 use sharkstream::scenes::{Canvas, Crop, Placement, Transform};
 
 use super::SharkStreamApp;
-use crate::engine::{HEIGHT, WIDTH};
+use crate::engine;
 use crate::stage::Stage;
 use crate::theme;
 
@@ -46,10 +46,8 @@ pub struct Drag {
 }
 
 pub fn canvas_size(canvas: Canvas) -> (f32, f32) {
-    match canvas {
-        Canvas::Horizontal => (WIDTH as f32, HEIGHT as f32),
-        Canvas::Vertical => (HEIGHT as f32, WIDTH as f32),
-    }
+    let (width, height) = engine::canvas_size(canvas);
+    (width as f32, height as f32)
 }
 
 /// Where the picture of a source is on its canvas: inside its box, as large as
