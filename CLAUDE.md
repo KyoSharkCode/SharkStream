@@ -217,7 +217,7 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
   (con un Stream Deck y un SharkStream de mentira). La compilación lo empaqueta con la
   herramienta oficial y lo pone en `streamdeck\SharkStream.streamDeckPlugin`, que abre el botón
   «Instalar el plugin». El nombre «Stream Deck» sí aparece en la interfaz: es el aparato con el
-  que se conecta. Sin probar con un Stream Deck de verdad.
+  que se conecta. Kyo lo probó con el suyo antes de publicar la 0.1.4.
 - Pasos de la etapa 3 que faltan: mezclador con más sonidos, pistas 1–6 y VOD de Twitch.
 - Carpeta de datos: `%APPDATA%\KyoSumiVT\SharkStream` (`src/paths.rs`). `prepare_data_dir` la
   elige al arrancar, antes del registro y con una sola copia abierta: la primera vez copia la

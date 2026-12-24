@@ -3085,7 +3085,7 @@ dependencies = [
 
 [[package]]
 name = "sharkstream"
-version = "0.1.4-dev"
+version = "0.1.4"
 dependencies = [
  "cc",
  "eframe",
