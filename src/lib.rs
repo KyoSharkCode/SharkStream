@@ -5,8 +5,10 @@
 
 pub mod control;
 pub mod i18n;
+pub mod import;
 pub mod log;
 pub mod paths;
+pub mod pending;
 pub mod scenes;
 pub mod secret;
 pub mod settings;

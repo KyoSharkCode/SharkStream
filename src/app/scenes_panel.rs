@@ -10,10 +10,10 @@ use eframe::egui::{self, Align, Layout, Ui};
 use serde_json::Value;
 
 use sharkstream::i18n::{tr, trf};
-use sharkstream::scenes::{Canvas, Crop, Kind, Layer, Placement, Transform, BROWSER_HEIGHT, BROWSER_WIDTH};
+use sharkstream::scenes::{Canvas, Crop, Effects, Kind, Layer, Placement, Transform, BROWSER_HEIGHT, BROWSER_WIDTH};
 
 use super::{canvas_edit, panel_frame, small, Notice, SharkStreamApp};
-use crate::engine::{Choice, Engine, HEIGHT, WIDTH};
+use crate::engine::{Choice, Engine};
 use crate::icons;
 use crate::stage::Stage;
 use crate::theme;
@@ -33,12 +33,20 @@ pub struct PanelState {
     /// The options of the settings of the chosen source, read when it is
     /// chosen (reading them is slow: windows, cameras…).
     options: HashMap<&'static str, Vec<Choice>>,
-    /// A floating menu asked for in the list: to add a source (no source) or
-    /// for a source, and where.
-    menu_request: Option<(Option<usize>, egui::Pos2)>,
+    /// A floating menu asked for in the lists, and where.
+    menu_request: Option<(MenuRequest, egui::Pos2)>,
+    /// The button to import scenes was pressed.
+    import_requested: bool,
     /// The address and size of a web page being written, given to the engine
     /// when the text is done (each change reloads the page).
     web: Option<WebDraft>,
+}
+
+#[derive(Clone, Copy)]
+enum MenuRequest {
+    AddSource,
+    Source(usize),
+    Export,
 }
 
 /// The new name of a scene, while it is written.
@@ -72,6 +80,7 @@ impl Default for PanelState {
             placing: Canvas::Horizontal,
             options: HashMap::new(),
             menu_request: None,
+            import_requested: false,
             web: None,
         }
     }
@@ -106,17 +115,20 @@ enum Action {
     Number(usize, &'static str, i64),
     Press(usize, &'static str),
     ChooseImage(usize),
+    Separate(usize),
+    Effects(usize, Effects),
     RefreshOptions,
 }
 
 impl SharkStreamApp {
     /// The column on the left: scenes and sources.
     pub(super) fn scenes_column(&mut self, ui: &mut Ui) {
+        let busy = self.busy();
         let (Some(stage), Ok(engine)) = (&mut self.stage, &self.engine) else { return };
         let state = &mut self.panel;
         let mut actions = Vec::new();
 
-        scenes_list(ui, stage, state, &mut actions);
+        scenes_list(ui, stage, state, busy, &mut actions);
         ui.add_space(super::GAP);
         sources_list(ui, stage, state, &mut actions);
 
@@ -125,12 +137,16 @@ impl SharkStreamApp {
             self.notice = Some(Notice::Failed(message));
         }
         match self.panel.menu_request.take() {
-            Some((None, at)) => self.open_add_menu(ui.ctx(), at),
-            Some((Some(index), at)) => {
+            Some((MenuRequest::AddSource, at)) => self.open_add_menu(ui.ctx(), at),
+            Some((MenuRequest::Source(index), at)) => {
                 let target = super::menus::Target { index, canvas: self.panel.placing };
                 self.open_source_menu(ui.ctx(), at, target);
             }
+            Some((MenuRequest::Export, at)) => self.open_export_menu(ui.ctx(), at),
             None => {}
+        }
+        if std::mem::take(&mut self.panel.import_requested) {
+            self.import_scenes();
         }
     }
 
@@ -200,7 +216,7 @@ fn heading(ui: &mut Ui, text: &str, add: impl FnOnce(&mut Ui)) {
     });
 }
 
-fn scenes_list(ui: &mut Ui, stage: &Stage, state: &mut PanelState, actions: &mut Vec<Action>) {
+fn scenes_list(ui: &mut Ui, stage: &Stage, state: &mut PanelState, busy: bool, actions: &mut Vec<Action>) {
     panel_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
         heading(ui, tr("Escenas", "Scenes"), |ui| {
@@ -209,24 +225,28 @@ fn scenes_list(ui: &mut Ui, stage: &Stage, state: &mut PanelState, actions: &mut
             }
         });
         ui.add_space(2.0);
-        for (index, scene) in stage.scenes().iter().enumerate() {
-            let current = index == stage.current();
-            if let Some(renaming) = state.renaming_scene.as_mut().filter(|renaming| renaming.index == index) {
-                match scene_name_box(ui, renaming) {
-                    Renaming::Writing => {}
-                    Renaming::Done => actions.push(Action::RenameScene(index, renaming.text.clone())),
-                    Renaming::Cancelled => state.renaming_scene = None,
+        // With many scenes, the list scrolls and leaves room for the sources.
+        let tallest = (ui.available_height() * 0.4).max(120.0);
+        egui::ScrollArea::vertical().id_salt("escenas").max_height(tallest).auto_shrink([false, true]).show(ui, |ui| {
+            for (index, scene) in stage.scenes().iter().enumerate() {
+                let current = index == stage.current();
+                if let Some(renaming) = state.renaming_scene.as_mut().filter(|renaming| renaming.index == index) {
+                    match scene_name_box(ui, renaming) {
+                        Renaming::Writing => {}
+                        Renaming::Done => actions.push(Action::RenameScene(index, renaming.text.clone())),
+                        Renaming::Cancelled => state.renaming_scene = None,
+                    }
+                    continue;
                 }
-                continue;
+                let response = row_button(ui, current, None, &scene.name, theme::TEXTO);
+                if response.clicked() {
+                    actions.push(Action::SelectScene(index));
+                }
+                if response.double_clicked() {
+                    state.renaming_scene = Some(SceneName::new(index, &scene.name));
+                }
             }
-            let response = row_button(ui, current, None, &scene.name, theme::TEXTO);
-            if response.clicked() {
-                actions.push(Action::SelectScene(index));
-            }
-            if response.double_clicked() {
-                state.renaming_scene = Some(SceneName::new(index, &scene.name));
-            }
-        }
+        });
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             if widgets::text_button(ui, tr("Cambiar nombre", "Rename"), theme::TEXTO_SECUNDARIO).clicked() {
@@ -238,6 +258,27 @@ fn scenes_list(ui: &mut Ui, stage: &Stage, state: &mut PanelState, actions: &mut
                     .clicked()
             {
                 actions.push(Action::RemoveScene(stage.current()));
+            }
+        });
+        ui.horizontal(|ui| {
+            let hint = if busy {
+                tr("No durante una grabación o un directo.", "Not during a recording or a stream.")
+            } else {
+                tr(
+                    "Trae escenas de un archivo: las que exportaste, o las de otro programa de streaming. Se añaden a las que ya tienes.",
+                    "Brings scenes from a file: the ones you exported, or those of another streaming program. They are added to the ones you have.",
+                )
+            };
+            ui.add_enabled_ui(!busy, |ui| {
+                let import = widgets::text_button(ui, tr("Importar escenas", "Import scenes"), theme::TEXTO_SECUNDARIO);
+                if import.on_hover_text(hint).on_disabled_hover_text(hint).clicked() {
+                    state.import_requested = true;
+                }
+            });
+            let export = widgets::text_button(ui, tr("Exportar", "Export"), theme::TEXTO_SECUNDARIO)
+                .on_hover_text(tr("Guarda todas tus escenas en un archivo.", "Saves all your scenes into a file."));
+            if export.clicked() {
+                state.menu_request = Some((MenuRequest::Export, export.rect.left_bottom()));
             }
         });
     });
@@ -330,7 +371,7 @@ fn sources_list(ui: &mut Ui, stage: &Stage, state: &mut PanelState, actions: &mu
             // Right to left: add, then the tools for the chosen source.
             let add = widgets::icon_button(ui, "mas", tr("Añadir una fuente", "Add a source"), true);
             if add.clicked() {
-                state.menu_request = Some((None, add.rect.left_bottom()));
+                state.menu_request = Some((MenuRequest::AddSource, add.rect.left_bottom()));
             }
             let index = selected.unwrap_or(0);
             let has = selected.is_some();
@@ -410,7 +451,7 @@ fn source_row(
     if response.secondary_clicked() {
         state.select(Some(index));
         if let Some(at) = response.interact_pointer_pos() {
-            state.menu_request = Some((Some(index), at));
+            state.menu_request = Some((MenuRequest::Source(index), at));
         }
     }
 
@@ -475,6 +516,32 @@ fn source_details(
     widgets::caption(ui, tr("Nombre", "Name"));
     if let Some(name) = source_name_box(ui, &mut state.source_name, index, &layer.name) {
         actions.push(Action::RenameLayer(index, name));
+    }
+    let scenes = stage.also_in(index);
+    if !scenes.is_empty() {
+        // With many, the first ones and how many more.
+        let mut names = scenes.iter().take(4).copied().collect::<Vec<_>>().join(", ");
+        if scenes.len() > 4 {
+            names += &trf(" y {} más", " and {} more", &[&(scenes.len() - 4).to_string()]);
+        }
+        ui.add_space(4.0);
+        ui.label(small(
+            trf(
+                "También en: {}. Es la misma fuente: sus ajustes cambian en todas; su sitio, no.",
+                "Also in: {}. It is the same source: its settings change in all of them; its place does not.",
+                &[&names],
+            ),
+            theme::TEXTO_SECUNDARIO,
+        ));
+        if widgets::text_button(ui, tr("Separar en esta escena", "Separate in this scene"), theme::ACENTO)
+            .on_hover_text(tr(
+                "La de esta escena pasa a ser una copia aparte.",
+                "The one of this scene becomes a copy of its own.",
+            ))
+            .clicked()
+        {
+            actions.push(Action::Separate(index));
+        }
     }
     ui.add_space(6.0);
 
@@ -583,6 +650,10 @@ fn source_details(
         }
     }
 
+    if layer.kind.takes_effects() {
+        effects(ui, layer, index, actions);
+    }
+
     ui.add_space(10.0);
     ui.label(small(
         tr(
@@ -593,6 +664,61 @@ fn source_details(
     ));
     ui.add_space(4.0);
     placement(ui, layer, index, state, actions);
+}
+
+/// The stroke and the glow around the picture of a source.
+fn effects(ui: &mut Ui, layer: &Layer, index: usize, actions: &mut Vec<Action>) {
+    let mut effects = layer.effects;
+    ui.add_space(6.0);
+    widgets::switch(ui, tr("Contorno", "Stroke"), &mut effects.stroke);
+    if effects.stroke {
+        color_row(ui, &mut effects.stroke_color);
+        slider_row(ui, tr("Grosor", "Thickness"), &mut effects.stroke_size, 1.0..=Effects::LARGEST_STROKE, 1.0, " px");
+    }
+    widgets::switch(ui, tr("Brillo", "Glow"), &mut effects.glow);
+    if effects.glow {
+        color_row(ui, &mut effects.glow_color);
+        slider_row(ui, tr("Tamaño", "Size"), &mut effects.glow_size, 5.0..=Effects::LARGEST_GLOW, 5.0, " px");
+        let mut strength = effects.glow_strength * 100.0;
+        slider_row(ui, tr("Intensidad", "Intensity"), &mut strength, 5.0..=100.0, 5.0, " %");
+        effects.glow_strength = strength / 100.0;
+    }
+    if effects.stroke || effects.glow {
+        ui.label(small(
+            tr(
+                "Rodean la figura si su fondo es transparente, sin salirse de los bordes de su imagen.",
+                "They go around the figure if its background is transparent, within the edges of its picture.",
+            ),
+            theme::TEXTO_SECUNDARIO,
+        ));
+    }
+    if effects != layer.effects {
+        actions.push(Action::Effects(index, effects));
+    }
+}
+
+/// The name of a row, as wide as the others so what follows lines up.
+fn row_name(ui: &mut Ui, name: &str) {
+    ui.allocate_ui_with_layout(egui::vec2(78.0, 22.0), Layout::left_to_right(Align::Center), |ui| {
+        ui.set_min_width(78.0);
+        ui.label(widgets::caption_text(name));
+    });
+}
+
+fn color_row(ui: &mut Ui, color: &mut [u8; 3]) {
+    ui.horizontal(|ui| {
+        row_name(ui, tr("Color", "Colour"));
+        ui.color_edit_button_srgb(color);
+    });
+}
+
+fn slider_row(ui: &mut Ui, name: &str, value: &mut f32, range: std::ops::RangeInclusive<f32>, step: f32, unit: &str) {
+    ui.horizontal(|ui| {
+        row_name(ui, name);
+        let length = (ui.available_width() - 56.0).max(60.0);
+        widgets::slider(ui, value, range, step, length, widgets::Direction::Across);
+        ui.label(small(format!("{value:.0}{unit}"), theme::TEXTO));
+    });
 }
 
 /// The address and size of a web page. They reach the engine when the text is
@@ -631,7 +757,7 @@ fn web_page(ui: &mut Ui, state: &mut PanelState, saved: WebDraft, actions: &mut 
         }
     });
     ui.horizontal_wrapped(|ui| {
-        for (width, height) in [(1920, 1080), (1280, 720), (1080, 1920)] {
+        for (width, height) in [(1920, 1080), (2560, 1440), (1280, 720), (1080, 1920)] {
             if widgets::text_button(ui, &format!("{width}×{height}"), theme::ACENTO).clicked() {
                 draft.width = width;
                 draft.height = height;
@@ -729,10 +855,7 @@ fn placement(ui: &mut Ui, layer: &Layer, index: usize, state: &mut PanelState, a
             theme::AVISO,
         ));
     }
-    let (width, height) = match canvas {
-        Canvas::Horizontal => (WIDTH as f32, HEIGHT as f32),
-        Canvas::Vertical => (HEIGHT as f32, WIDTH as f32),
-    };
+    let (width, height) = canvas_edit::canvas_size(canvas);
     let current = layer.placement(canvas);
     let mut values = [current.x * width, current.y * height, current.w * width, current.h * height];
     let labels = ["X", "Y", tr("Ancho", "Width"), tr("Alto", "Height")];
@@ -886,6 +1009,8 @@ fn apply(engine: &Engine, stage: &mut Stage, state: &mut PanelState, action: Act
                 stage.set_text(engine, index, "file", &file);
             }
         }
+        Action::Effects(index, effects) => stage.set_effects(engine, index, effects),
+        Action::Separate(index) => stage.separate(engine, index)?,
         Action::RefreshOptions => state.options.clear(),
     }
     Ok(())

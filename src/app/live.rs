@@ -167,8 +167,12 @@ impl SharkStreamApp {
             return;
         }
         let Ok(engine) = &self.engine else { return };
-        let started = result
-            .and_then(|key| engine.start_stream(&key, self.settings.stream_bitrate).map_err(|error| error.message()));
+        let started = result.and_then(|key| {
+            let settings = &self.settings;
+            engine
+                .start_stream(&key, settings.stream_resolution, settings.stream_bitrate)
+                .map_err(|error| error.message())
+        });
         match started {
             Ok(()) => self.live = Live::Connecting,
             Err(message) => {

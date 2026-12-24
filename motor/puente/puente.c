@@ -73,6 +73,32 @@ static obs_output_t *recording;
 /* The code of the last stop of the recording (OBS_OUTPUT_…). */
 static volatile long recording_stop_code;
 
+/* The live stream. */
+static obs_encoder_t *stream_video;
+static obs_encoder_t *stream_audio;
+static obs_service_t *stream_service;
+static obs_output_t *stream;
+/* Between the start and the connection (or its failure). */
+static volatile bool stream_connecting;
+static volatile long stream_stop_code;
+
+/* The picture an encoder was made for: its canvas and the size of the video.
+ * An encoder that has started once may refuse another one, so it is made again
+ * when this changes. */
+struct picture {
+	int canvas;
+	uint32_t width;
+	uint32_t height;
+};
+
+static struct picture recording_picture;
+static struct picture stream_picture;
+
+static bool same_picture(const struct picture *a, const struct picture *b)
+{
+	return a->canvas == b->canvas && a->width == b->width && a->height == b->height;
+}
+
 static void on_log(int level, const char *format, va_list args, void *param)
 {
 	char text[4096];
@@ -144,9 +170,35 @@ static int load_modules(const char *base_dir)
  * `detail` receives the code of obs_reset_video. */
 static bool make_vertical_canvas(uint32_t width, uint32_t height);
 void ss_spout_register(void);
+/* Our stroke and glow (brillo.c). */
+void ss_brillo_register(void);
+void ss_brillo_release(void);
 static void stop_previews(void);
 static void make_transitions(void);
 static void release_transitions(void);
+static void size_transitions(void);
+static void release_recording(void);
+static void release_stream(void);
+
+/* What a canvas of `width` x `height` asks of the engine. */
+static struct obs_video_info video_settings(uint32_t width, uint32_t height, uint32_t fps)
+{
+	struct obs_video_info video = {0};
+	video.graphics_module = "libobs-d3d11";
+	video.fps_num = fps;
+	video.fps_den = 1;
+	video.base_width = width;
+	video.base_height = height;
+	video.output_width = width;
+	video.output_height = height;
+	video.output_format = VIDEO_FORMAT_NV12;
+	video.adapter = 0;
+	video.gpu_conversion = true;
+	video.colorspace = VIDEO_CS_709;
+	video.range = VIDEO_RANGE_PARTIAL;
+	video.scale_type = OBS_SCALE_BICUBIC;
+	return video;
+}
 
 /* Starts the engine: the horizontal canvas is `width` x `height`, the vertical
  * one the other way round. */
@@ -165,21 +217,7 @@ int ss_engine_start(const char *locale, const char *config_dir, const char *base
 	if (!obs_reset_audio(&audio))
 		return SS_AUDIO_FAILED;
 
-	struct obs_video_info video = {0};
-	video.graphics_module = "libobs-d3d11";
-	video.fps_num = fps;
-	video.fps_den = 1;
-	video.base_width = width;
-	video.base_height = height;
-	video.output_width = width;
-	video.output_height = height;
-	video.output_format = VIDEO_FORMAT_NV12;
-	video.adapter = 0;
-	video.gpu_conversion = true;
-	video.colorspace = VIDEO_CS_709;
-	video.range = VIDEO_RANGE_PARTIAL;
-	video.scale_type = OBS_SCALE_BICUBIC;
-
+	struct obs_video_info video = video_settings(width, height, fps);
 	int result = obs_reset_video(&video);
 	if (result != OBS_VIDEO_SUCCESS) {
 		if (detail)
@@ -191,6 +229,7 @@ int ss_engine_start(const char *locale, const char *config_dir, const char *base
 	blog(LOG_INFO, "[sharkstream] %d modules loaded", loaded);
 	/* The sources of SharkStream itself. */
 	ss_spout_register();
+	ss_brillo_register();
 	if (!has_input_type("monitor_capture"))
 		return SS_MODULES_FAILED;
 
@@ -249,7 +288,7 @@ void ss_list(int kind, ss_item_fn fn, void *param)
  *
  * Two canvases: the horizontal one (SS_CANVAS_HORIZONTAL, the main canvas of
  * the engine, the one with the sound) and the vertical one (SS_CANVAS_VERTICAL,
- * 1080 x 1920, made here). */
+ * the same size the other way round, made here). */
 
 #define SS_CANVAS_HORIZONTAL 0
 #define SS_CANVAS_VERTICAL 1
@@ -287,6 +326,43 @@ static bool canvas_video_info(int canvas, struct obs_video_info *video)
 static video_t *canvas_video(int canvas)
 {
 	return canvas == SS_CANVAS_VERTICAL ? (vertical ? obs_canvas_get_video(vertical) : NULL) : obs_get_video();
+}
+
+/* Gives the canvases a new size, with the engine running: the horizontal one is
+ * `width` x `height`, the vertical one the other way round. Never during a
+ * recording or a stream. The layers keep the pixels they had: the application
+ * places them again afterwards. If it cannot be done, the canvases stay as they
+ * were and the code of the engine is returned (0: done). */
+int ss_canvas_resize(uint32_t width, uint32_t height)
+{
+	struct obs_video_info before;
+	if (!obs_get_video_info(&before))
+		return OBS_VIDEO_FAIL;
+	if (before.base_width == width && before.base_height == height)
+		return OBS_VIDEO_SUCCESS;
+	if ((recording && obs_output_active(recording)) || (stream && obs_output_active(stream)) ||
+	    os_atomic_load_bool(&stream_connecting))
+		return OBS_VIDEO_CURRENTLY_ACTIVE;
+
+	/* The encoders read the pictures that are about to go. */
+	release_stream();
+	release_recording();
+
+	struct obs_video_info video = video_settings(width, height, before.fps_num);
+	int result = obs_reset_video(&video);
+	if (result != OBS_VIDEO_SUCCESS) {
+		blog(LOG_ERROR, "[sharkstream] the canvas could not be %u x %u (%d)", width, height, result);
+		video = video_settings(before.base_width, before.base_height, before.fps_num);
+		obs_reset_video(&video);
+	}
+	/* The engine keeps the other canvases as they were. */
+	uint32_t wide = video.base_width;
+	video.base_width = video.output_width = video.base_height;
+	video.base_height = video.output_height = wide;
+	if (vertical && !obs_canvas_reset_video(vertical, &video))
+		blog(LOG_ERROR, "[sharkstream] the vertical canvas could not change its size");
+	size_transitions();
+	return result;
 }
 
 /* ---- Scenes, sources and layers ----
@@ -369,6 +445,16 @@ static obs_source_t *make_transition(int canvas, int kind, const char *stinger, 
 	obs_transition_set_alignment(transition, OBS_ALIGN_CENTER);
 	obs_transition_set_scale_type(transition, OBS_TRANSITION_SCALE_ASPECT);
 	return transition;
+}
+
+/* The transitions are as large as their canvas, which may have changed. */
+static void size_transitions(void)
+{
+	for (int canvas = 0; canvas < 2; canvas++) {
+		struct obs_video_info video;
+		if (transitions[canvas] && canvas_video_info(canvas, &video))
+			obs_transition_set_size(transitions[canvas], video.base_width, video.base_height);
+	}
 }
 
 static void make_transitions(void)
@@ -456,6 +542,13 @@ void *ss_source_create(const char *type, const char *name, const char *settings_
 	obs_source_t *source = obs_source_create_private(type, name, settings);
 	obs_data_release(settings);
 	return source;
+}
+
+/* One more reference to a source, for another scene that shows it too: given
+ * back with ss_source_release like the first one. */
+void *ss_source_share(void *source)
+{
+	return obs_source_get_ref(source);
 }
 
 void ss_source_release(void *source)
@@ -817,6 +910,21 @@ static obs_data_t *recording_video_settings(const char *id)
 	return settings;
 }
 
+/* The encoder takes the picture of a canvas, at the size asked for: if it is not
+ * the size of the canvas, the graphics card scales it. */
+static bool give_picture(obs_encoder_t *encoder, const struct picture *picture)
+{
+	video_t *video = canvas_video(picture->canvas);
+	const struct video_output_info *info = video ? video_output_get_info(video) : NULL;
+	if (!info)
+		return false;
+	bool scaled = info->width != picture->width || info->height != picture->height;
+	obs_encoder_set_video(encoder, video);
+	obs_encoder_set_gpu_scale_type(encoder, scaled ? OBS_SCALE_BICUBIC : OBS_SCALE_DISABLE);
+	obs_encoder_set_scaled_size(encoder, scaled ? picture->width : 0, scaled ? picture->height : 0);
+	return true;
+}
+
 /* ---- Recording ---- */
 
 static void on_recording_stop(void *param, calldata_t *data)
@@ -824,8 +932,6 @@ static void on_recording_stop(void *param, calldata_t *data)
 	(void)param;
 	os_atomic_set_long(&recording_stop_code, (long)calldata_int(data, "code"));
 }
-
-static void release_recording(void);
 
 static bool prepare_recording(void)
 {
@@ -855,7 +961,6 @@ static bool prepare_recording(void)
 		return false;
 	}
 
-	obs_encoder_set_video(recording_video, obs_get_video());
 	obs_encoder_set_audio(recording_audio, obs_get_audio());
 	obs_output_set_video_encoder(recording, recording_video);
 	obs_output_set_audio_encoder(recording, recording_audio, 0);
@@ -890,23 +995,23 @@ static void release_recording(void)
 	video_encoder_id = NULL;
 }
 
-/* Starts recording the canvas `canvas` into the folder `folder` (forward
- * slashes, already created). The path of the new file is written to `path`. */
-int ss_recording_start(const char *folder, int canvas, char *path, size_t path_size)
+/* Starts recording the canvas `canvas`, as a video of `width` x `height`, into
+ * the folder `folder` (forward slashes, already created). The path of the new
+ * file is written to `path`. */
+int ss_recording_start(const char *folder, int canvas, uint32_t width, uint32_t height, char *path, size_t path_size)
 {
 	if (path && path_size)
 		path[0] = '\0';
 	if (!ss_video_encoder())
 		return SS_RECORDING_NO_ENCODER;
-	if (!prepare_recording())
-		return SS_RECORDING_NO_OUTPUT;
-	if (obs_output_active(recording))
+	if (recording && obs_output_active(recording))
 		return SS_OK;
-	video_t *video = canvas_video(canvas);
-	if (!video)
+	struct picture wanted = {canvas, width, height};
+	if (!same_picture(&wanted, &recording_picture))
+		release_recording();
+	recording_picture = wanted;
+	if (!prepare_recording() || !give_picture(recording_video, &wanted))
 		return SS_RECORDING_NO_OUTPUT;
-	/* The encoder takes the picture of the chosen canvas (it is not running). */
-	obs_encoder_set_video(recording_video, video);
 
 	char *name = os_generate_formatted_filename("mp4", true, "SharkStream %CCYY-%MM-%DD %hh-%mm-%ss");
 	char file[1024];
@@ -964,14 +1069,6 @@ int ss_recording_result(const char **error)
 #define SS_STREAM_NO_ENCODER 1
 #define SS_STREAM_NO_OUTPUT 2
 #define SS_STREAM_NOT_STARTED 3
-
-static obs_encoder_t *stream_video;
-static obs_encoder_t *stream_audio;
-static obs_service_t *stream_service;
-static obs_output_t *stream;
-/* Between the start and the connection (or its failure). */
-static volatile bool stream_connecting;
-static volatile long stream_stop_code;
 
 /* Constant bitrate, as the platforms ask, with a keyframe every two seconds. */
 static obs_data_t *stream_video_settings(const char *id, int bitrate)
@@ -1035,21 +1132,27 @@ static bool prepare_stream(int bitrate)
 	if (!stream_video || !stream_audio || !stream)
 		return false;
 
-	obs_encoder_set_video(stream_video, obs_get_video());
+	if (!give_picture(stream_video, &stream_picture))
+		return false;
 	obs_encoder_set_audio(stream_audio, obs_get_audio());
 	obs_output_set_video_encoder(stream, stream_video);
 	obs_output_set_audio_encoder(stream, stream_audio, 0);
 	return true;
 }
 
-/* Goes live on Twitch with the stream key `key`, at `bitrate` kbps. The
- * connection happens in the background: see ss_stream_state. */
-int ss_stream_start(const char *key, int bitrate)
+/* Goes live on Twitch with the stream key `key`: the horizontal canvas, as a
+ * video of `width` x `height` at `bitrate` kbps. The connection happens in the
+ * background: see ss_stream_state. */
+int ss_stream_start(const char *key, uint32_t width, uint32_t height, int bitrate)
 {
 	if (!ss_video_encoder())
 		return SS_STREAM_NO_ENCODER;
 	if (stream && (obs_output_active(stream) || os_atomic_load_bool(&stream_connecting)))
 		return SS_OK;
+	struct picture wanted = {SS_CANVAS_HORIZONTAL, width, height};
+	if (!same_picture(&wanted, &stream_picture))
+		release_stream();
+	stream_picture = wanted;
 	if (!prepare_stream(bitrate))
 		return SS_STREAM_NO_OUTPUT;
 
@@ -1187,6 +1290,7 @@ void ss_engine_stop(void)
 	 * the time to finish before the engine is shut down. */
 	while (obs_wait_for_destroy_queue()) {
 	}
+	ss_brillo_release();
 	obs_shutdown();
 }
 

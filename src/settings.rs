@@ -4,11 +4,38 @@
 use serde::{Deserialize, Serialize};
 
 use crate::i18n::{self, Language};
+use crate::scenes::Canvas;
 use crate::{log, paths};
 
 /// The bitrates offered for the stream, in kbps. Twitch recommends at most
-/// 6000.
-pub const STREAM_BITRATES: [u32; 4] = [2500, 3500, 4500, 6000];
+/// 6000; the higher ones are for 2K.
+pub const STREAM_BITRATES: [u32; 6] = [2500, 3500, 4500, 6000, 7500, 9000];
+
+/// The size of a video, by the short side of its picture: the same one serves
+/// the horizontal and the vertical canvas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Resolution {
+    #[serde(rename = "1440p")]
+    TwoK,
+    /// Also for one this version does not have.
+    #[default]
+    #[serde(rename = "1080p", other)]
+    FullHd,
+}
+
+impl Resolution {
+    /// Width and height of the picture on `canvas`.
+    pub fn size(self, canvas: Canvas) -> (u32, u32) {
+        let (long, short) = match self {
+            Resolution::FullHd => (1920, 1080),
+            Resolution::TwoK => (2560, 1440),
+        };
+        match canvas {
+            Canvas::Horizontal => (long, short),
+            Canvas::Vertical => (short, long),
+        }
+    }
+}
 
 /// The language the user chose for the interface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -47,6 +74,9 @@ pub struct Settings {
     pub monitor: String,
     /// The bitrate of the stream, in kbps.
     pub stream_bitrate: u32,
+    /// The size of the video of the recordings and of the stream.
+    pub record_resolution: Resolution,
+    pub stream_resolution: Resolution,
     /// The volume of the sound of the computer and of the microphone, in dB.
     pub desktop_volume: f32,
     pub microphone_volume: f32,
@@ -112,6 +142,8 @@ impl Default for Settings {
             microphone_device: String::new(),
             monitor: String::new(),
             stream_bitrate: 6000,
+            record_resolution: Resolution::FullHd,
+            stream_resolution: Resolution::FullHd,
             desktop_volume: 0.0,
             microphone_volume: 0.0,
             desktop_muted: false,
@@ -124,6 +156,16 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// The size the canvases need: the larger of the recording and the stream.
+    /// The other one, if smaller, is scaled down from it.
+    pub fn canvas_resolution(&self) -> Resolution {
+        if [self.record_resolution, self.stream_resolution].contains(&Resolution::TwoK) {
+            Resolution::TwoK
+        } else {
+            Resolution::FullHd
+        }
+    }
+
     fn file() -> std::path::PathBuf {
         paths::data_dir().join("ajustes.json")
     }
@@ -197,6 +239,18 @@ mod tests {
         // One of a later version: the one of Windows, and the rest is kept.
         let settings = Settings::parse(r#"{"language": "ja", "stream_bitrate": 4500}"#);
         assert_eq!((settings.language, settings.stream_bitrate), (LanguageChoice::Auto, 4500));
+    }
+
+    #[test]
+    fn the_canvas_is_as_large_as_the_largest_video() {
+        let settings = Settings::parse(r#"{"record_resolution": "1440p"}"#);
+        assert_eq!(settings.stream_resolution, Resolution::FullHd);
+        assert_eq!(settings.canvas_resolution(), Resolution::TwoK);
+        assert_eq!(settings.canvas_resolution().size(Canvas::Vertical), (1440, 2560));
+        assert_eq!(Settings::default().canvas_resolution().size(Canvas::Horizontal), (1920, 1080));
+        // One of a later version: Full HD, and the rest is kept.
+        let settings = Settings::parse(r#"{"stream_resolution": "2160p", "stream_bitrate": 4500}"#);
+        assert_eq!((settings.stream_resolution, settings.stream_bitrate), (Resolution::FullHd, 4500));
     }
 
     #[test]

@@ -10,6 +10,7 @@
 //!
 //! - `about.rs`: «Acerca de», at the end of the settings.
 //! - `mod.rs`: the window, the previews, the recording and the bars.
+//! - `import_export.rs`: bringing scenes from a file and saving them into one.
 //! - `live.rs`: the stream and the Twitch account.
 //! - `stream_info.rs`: the title, the category and the tags.
 //! - `activity_panel.rs`: what happens in the channel.
@@ -24,6 +25,7 @@
 mod about;
 mod activity_panel;
 mod canvas_edit;
+mod import_export;
 mod live;
 mod menus;
 mod mixer;
@@ -46,7 +48,7 @@ use sharkstream::settings::Settings;
 use sharkstream::twitch::Twitch;
 use sharkstream::{log, paths};
 
-use crate::engine::{Encoder, Engine, EngineError, Performance, Sound, FPS, HEIGHT, WIDTH};
+use crate::engine::{canvas_size, Encoder, Engine, EngineError, Performance, Sound, FPS};
 use crate::instance;
 use crate::stage::Stage;
 use crate::theme;
@@ -175,6 +177,8 @@ pub struct SharkStreamApp {
     drag: Option<canvas_edit::Drag>,
     /// The floating menu on screen, if any.
     menu: Option<menus::OpenMenu>,
+    /// What there is to tell about the scenes just imported.
+    imported: Option<import_export::Report>,
     /// A copied placement and transform, to paste on another source.
     transform_clipboard: Option<(Placement, Transform)>,
     /// The transition the engine has; Settings changes it once the mouse lets go.
@@ -191,7 +195,7 @@ impl SharkStreamApp {
         let settings = Settings::load();
         // Before the engine and the first scene, whose names are in it.
         set_language(settings.language.language());
-        let engine = Engine::start();
+        let engine = Engine::start(settings.canvas_resolution());
         let transition_in_engine = settings.transition.clone();
         let stage = engine.as_ref().ok().map(|engine| {
             // The first time, one scene with the screen (the monitor chosen before scenes existed).
@@ -243,6 +247,7 @@ impl SharkStreamApp {
             volume_unsaved: false,
             drag: None,
             menu: None,
+            imported: None,
             transform_clipboard: None,
             transition_in_engine,
             remote: Remote::default(),
@@ -269,7 +274,7 @@ impl SharkStreamApp {
     fn start_recording(&mut self) {
         let Ok(engine) = &self.engine else { return };
         self.notice = None;
-        match engine.start_recording(&self.recordings_dir, self.record_canvas()) {
+        match engine.start_recording(&self.recordings_dir, self.record_canvas(), self.settings.record_resolution) {
             Ok(file) => self.recording = Recording::On { file, since: Instant::now() },
             Err(error) => self.notice = Some(Notice::Failed(error.message())),
         }
@@ -549,8 +554,11 @@ impl SharkStreamApp {
         let bottom = (space.height() * 0.34).clamp(200.0, 270.0);
         let available = (space.height() - bottom - GAP - caption).max(60.0);
         // Both previews equally tall, side by side.
-        let ratio_h = WIDTH as f32 / HEIGHT as f32;
-        let ratio_v = HEIGHT as f32 / WIDTH as f32;
+        let ratio = |canvas| {
+            let (width, height) = canvas_edit::canvas_size(canvas);
+            width / height
+        };
+        let (ratio_h, ratio_v) = (ratio(Canvas::Horizontal), ratio(Canvas::Vertical));
         let height = available.min((space.width() - GAP) / (ratio_h + ratio_v));
         let (width_h, width_v) = (height * ratio_h, height * ratio_v);
         let left = space.left() + ((space.width() - width_h - width_v - GAP) / 2.0).max(0.0);
@@ -593,10 +601,7 @@ impl SharkStreamApp {
         let mut caption =
             ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(Layout::left_to_right(Align::Center)));
         caption.label(RichText::new(canvas.name()).font(theme::bold(theme::TAM_TEXTO)).color(theme::TEXTO));
-        let (width, height) = match canvas {
-            Canvas::Horizontal => (WIDTH, HEIGHT),
-            Canvas::Vertical => (HEIGHT, WIDTH),
-        };
+        let (width, height) = canvas_size(canvas);
         caption.label(small(format!("{width} × {height} · {FPS} fps"), theme::TEXTO_SECUNDARIO));
         let live_here =
             canvas == Canvas::Horizontal && matches!(self.live, Live::On { .. } | Live::Reconnecting { .. });
@@ -815,6 +820,9 @@ impl eframe::App for SharkStreamApp {
         self.follow_update(ctx);
         self.guard_close(ctx);
         self.update_levels();
+        if let (Some(stage), Ok(engine)) = (&mut self.stage, &self.engine) {
+            stage.settle(engine);
+        }
         if let Ok(engine) = &self.engine {
             engine.keep_awake(self.busy());
         }
@@ -832,7 +840,7 @@ impl eframe::App for SharkStreamApp {
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        if self.page == Page::Preview {
+        if self.page == Page::Preview && self.imported.is_none() {
             self.shortcuts(&ctx);
         }
 
@@ -872,6 +880,7 @@ impl eframe::App for SharkStreamApp {
                 Page::Preview => self.workspace(ui),
             });
         self.show_menu(&ctx);
+        self.import_report(&ctx);
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {

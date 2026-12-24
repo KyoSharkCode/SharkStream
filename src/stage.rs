@@ -4,13 +4,16 @@
 //!
 //! Each scene of the description is two scenes of the engine, one per canvas;
 //! each of its sources is one source of the engine with a layer in each of the
-//! two (its own place and visibility on each canvas).
+//! two (its own place and visibility on each canvas). A source shared by several
+//! scenes (`Layer::shared`) is also one source of the engine, held once by each
+//! of them.
 
 use serde_json::Value;
 
 use sharkstream::i18n::{tr, trf};
+use sharkstream::import::joined;
 use sharkstream::log;
-use sharkstream::scenes::{free_name, Canvas, Collection, Kind, Layer, Placement, Scene, Transform};
+use sharkstream::scenes::{free_name, Canvas, Collection, Effects, Kind, Layer, Placement, Scene, Transform};
 
 use crate::engine::{Choice, Engine, LayerHandle, SceneHandle, SourceHandle};
 
@@ -44,16 +47,59 @@ fn slot(canvas: Canvas) -> usize {
 impl Stage {
     /// Builds the scenes of `collection` and shows the current one.
     pub fn build(engine: &Engine, collection: Collection) -> Stage {
-        let built = collection.scenes.iter().map(|scene| build_scene(engine, scene)).collect();
-        let mut stage = Stage { collection, built, unsaved: false, keep: true };
-        // Settings filled in by the engine (the first monitor, the first camera…).
-        for scene in 0..stage.collection.scenes.len() {
-            for layer in 0..stage.collection.scenes[scene].layers.len() {
-                stage.fill_defaults(engine, scene, layer);
-            }
+        let empty = Collection { scenes: Vec::new(), current: collection.current };
+        let mut stage = Stage { collection: empty, built: Vec::new(), unsaved: false, keep: true };
+        for scene in collection.scenes {
+            stage.push_scene(engine, scene);
         }
         stage.show_current(engine, true);
         stage
+    }
+
+    /// Builds a scene after the ones there are.
+    fn push_scene(&mut self, engine: &Engine, scene: Scene) {
+        let handles = Canvas::BOTH.map(|canvas| {
+            let handle = engine.create_scene(canvas, &scene.name);
+            if handle.is_none() {
+                log::error(&format!("No se pudo crear la escena «{}» ({canvas:?})", scene.name));
+            }
+            handle
+        });
+        let mut sources: Vec<BuiltSource> = Vec::with_capacity(scene.layers.len());
+        // Each new layer goes on top: from the bottom one up.
+        for (index, layer) in scene.layers.iter().enumerate().rev() {
+            // The source may be in another scene, or already in this one.
+            let mut here = scene.layers[index + 1..].iter().zip(sources.iter().rev());
+            let shared = here
+                .find(|(other, _)| layer.shared != 0 && other.shared == layer.shared)
+                .and_then(|(_, built)| built.source)
+                .or_else(|| self.shared_source(layer.shared));
+            sources.push(make_source(engine, &handles, layer, shared));
+        }
+        sources.reverse();
+        let count = scene.layers.len();
+        self.collection.scenes.push(scene);
+        self.built.push(Built { scenes: handles, sources });
+        // Settings filled in by the engine (the first monitor, the first camera…).
+        for layer in 0..count {
+            self.fill_defaults(engine, self.collection.scenes.len() - 1, layer);
+        }
+    }
+
+    /// Adds scenes brought from a file after the ones there are, and shows the
+    /// first of them.
+    pub fn import(&mut self, engine: &Engine, scenes: Vec<Scene>) {
+        let first = self.collection.scenes.len();
+        for scene in joined(&self.collection, scenes) {
+            self.push_scene(engine, scene);
+        }
+        self.changed();
+        self.select_scene(engine, first);
+    }
+
+    /// The scenes, as a file to export.
+    pub fn export(&self, links: bool) -> String {
+        self.collection.export(links)
     }
 
     /// A stage whose changes are never saved: for trying things out.
@@ -114,9 +160,7 @@ impl Stage {
     /// Adds an empty scene and shows it.
     pub fn add_scene(&mut self, engine: &Engine) {
         let name = free_name(tr("Escena", "Scene"), self.collection.scenes.iter().map(|scene| scene.name.as_str()));
-        let scene = Scene { name, layers: Vec::new() };
-        self.built.push(build_scene(engine, &scene));
-        self.collection.scenes.push(scene);
+        self.push_scene(engine, Scene { name, layers: Vec::new() });
         self.select_scene(engine, self.collection.scenes.len() - 1);
         self.changed();
     }
@@ -180,18 +224,111 @@ impl Stage {
         let current = self.collection.current;
         let layers = &self.collection.scenes[current].layers;
         let layer = Layer::new(kind, free_name(kind.name(), layers.iter().map(|layer| layer.name.as_str())));
-        let built = make_source(engine, &self.built[current].scenes, &layer);
-        if built.source.is_none() {
-            return Err(trf(
-                "No se pudo crear la fuente «{}».",
-                "The source «{}» could not be created.",
-                &[&layer.name],
-            ));
-        }
+        self.put_on_top(engine, layer, None)?;
         log::info(&format!("Fuente nueva: {kind:?}"));
+        self.fill_defaults(engine, current, 0);
+        Ok(())
+    }
+
+    /// Puts `layer` in front of the current scene, with a source of its own or
+    /// with `shared`.
+    fn put_on_top(&mut self, engine: &Engine, layer: Layer, shared: Option<SourceHandle>) -> Result<(), String> {
+        let current = self.collection.current;
+        let built = make_source(engine, &self.built[current].scenes, &layer, shared);
+        if built.source.is_none() {
+            return Err(not_created(&layer.name));
+        }
         self.collection.scenes[current].layers.insert(0, layer);
         self.built[current].sources.insert(0, built);
-        self.fill_defaults(engine, current, 0);
+        self.changed();
+        Ok(())
+    }
+
+    // ---- Sources in several scenes ----
+
+    /// The source of the engine with this number, if a scene has it.
+    fn shared_source(&self, shared: u32) -> Option<SourceHandle> {
+        self.sharing(shared).find_map(|(scene, layer)| self.built[scene].sources[layer].source)
+    }
+
+    /// The layers (scene and place in it) that show the shared source `shared`.
+    fn sharing(&self, shared: u32) -> impl Iterator<Item = (usize, usize)> + '_ {
+        let scenes = self.collection.scenes.iter().enumerate();
+        scenes
+            .flat_map(|(scene, content)| content.layers.iter().enumerate().map(move |(at, layer)| (scene, at, layer)))
+            .filter(move |(_, _, layer)| shared != 0 && layer.shared == shared)
+            .map(|(scene, at, _)| (scene, at))
+    }
+
+    /// The other scenes that show the source `index` of the current one.
+    pub fn also_in(&self, index: usize) -> Vec<&str> {
+        let shared = self.layers().get(index).map_or(0, |layer| layer.shared);
+        let mut scenes: Vec<usize> = self.sharing(shared).map(|(scene, _)| scene).collect();
+        scenes.retain(|&scene| scene != self.collection.current);
+        scenes.dedup();
+        scenes.into_iter().map(|scene| self.collection.scenes[scene].name.as_str()).collect()
+    }
+
+    /// The sources of the other scenes the current one does not have, each once:
+    /// its scene, its place in it and its layer.
+    pub fn shareable_sources(&self) -> Vec<(usize, usize, &Layer)> {
+        let mut seen: Vec<u32> = self.layers().iter().map(|layer| layer.shared).filter(|&shared| shared != 0).collect();
+        let mut found = Vec::new();
+        for (scene, content) in self.collection.scenes.iter().enumerate() {
+            if scene == self.collection.current {
+                continue;
+            }
+            for (at, layer) in content.layers.iter().enumerate() {
+                let known = layer.shared != 0 && seen.contains(&layer.shared);
+                if !known && self.built[scene].sources[at].source.is_some() {
+                    seen.push(layer.shared);
+                    found.push((scene, at, layer));
+                }
+            }
+        }
+        found
+    }
+
+    /// Shows in the current scene a source of another one: the same source, in
+    /// front and at the same place it has there.
+    pub fn add_shared(&mut self, engine: &Engine, scene: usize, index: usize) -> Result<(), String> {
+        let Some(mut layer) = self.collection.scenes.get(scene).and_then(|scene| scene.layers.get(index)).cloned()
+        else {
+            return Ok(());
+        };
+        if layer.shared == 0 {
+            layer.shared = self.collection.last_shared() + 1;
+        }
+        let source = self.built[scene].sources[index].source;
+        // Without it there would be a second source with the same number.
+        if source.is_none() {
+            return Err(not_created(&layer.name));
+        }
+        layer.locked = false;
+        if !layer.visible_h && !layer.visible_v {
+            layer.visible_h = true;
+        }
+        let shared = layer.shared;
+        self.put_on_top(engine, layer, source)?;
+        self.collection.scenes[scene].layers[index].shared = shared;
+        log::info("Fuente de otra escena");
+        Ok(())
+    }
+
+    /// Gives the source `index` of the current scene a life of its own: from now
+    /// on its changes do not reach the other scenes.
+    pub fn separate(&mut self, engine: &Engine, index: usize) -> Result<(), String> {
+        let current = self.collection.current;
+        let Some(layer) = self.layers().get(index).cloned() else { return Ok(()) };
+        let built = make_source(engine, &self.built[current].scenes, &layer, None);
+        if built.source.is_none() {
+            return Err(not_created(&layer.name));
+        }
+        let old = std::mem::replace(&mut self.built[current].sources[index], built);
+        discard(engine, old);
+        // The new layers were made on top of the others.
+        self.order_layers(engine);
+        self.collection.scenes[current].layers[index].shared = 0;
         self.changed();
         Ok(())
     }
@@ -202,13 +339,7 @@ impl Stage {
             return;
         }
         self.collection.scenes[current].layers.remove(index);
-        let built = self.built[current].sources.remove(index);
-        for layer in built.layers.into_iter().flatten() {
-            engine.remove_layer(layer);
-        }
-        if let Some(source) = built.source {
-            engine.release_source(source);
-        }
+        discard(engine, self.built[current].sources.remove(index));
         self.changed();
     }
 
@@ -221,22 +352,36 @@ impl Stage {
         let Some(other) = other else { return };
         self.collection.scenes[current].layers.swap(index, other);
         self.built[current].sources.swap(index, other);
+        self.order_layers(engine);
+        self.changed();
+    }
+
+    /// Piles up the layers of the current scene as they are in the list.
+    fn order_layers(&self, engine: &Engine) {
         // The engine counts from the bottom; the list, from the top.
-        for (position, built) in self.built[current].sources.iter().enumerate() {
+        let sources = &self.built[self.collection.current].sources;
+        for (position, built) in sources.iter().rev().enumerate() {
             for layer in built.layers.iter().flatten() {
-                engine.set_layer_order(*layer, count - 1 - position);
+                engine.set_layer_order(*layer, position);
             }
         }
-        self.changed();
     }
 
     pub fn rename_layer(&mut self, index: usize, name: &str) {
         let name = name.trim().to_string();
-        if let Some(layer) = self.layer_mut(index) {
-            if !name.is_empty() && layer.name != name {
-                layer.name = name;
-                self.changed();
-            }
+        if name.is_empty() || self.layers().get(index).is_none_or(|layer| layer.name == name) {
+            return;
+        }
+        self.for_each_sharing(self.collection.current, index, |layer| layer.name = name.clone());
+        self.changed();
+    }
+
+    /// Changes the layer `index` of `scene` and the ones that share its source.
+    fn for_each_sharing(&mut self, scene: usize, index: usize, change: impl Fn(&mut Layer)) {
+        let shared = self.collection.scenes[scene].layers[index].shared;
+        change(&mut self.collection.scenes[scene].layers[index]);
+        for (scene, index) in self.sharing(shared).collect::<Vec<_>>() {
+            change(&mut self.collection.scenes[scene].layers[index]);
         }
     }
 
@@ -290,7 +435,48 @@ impl Stage {
         if let Some(layer) = self.layer_mut(index) {
             layer.set_placement(canvas, placement);
             layer.set_transform(canvas, transform);
+            if canvas == Canvas::Horizontal {
+                // Placed by hand: the place it was going to have no longer counts.
+                layer.pending = None;
+            }
             self.changed();
+        }
+    }
+
+    /// Gives their place to the sources brought from another program whose
+    /// picture is now known.
+    pub fn settle(&mut self, engine: &Engine) {
+        let mut settled = false;
+        for (scene, built) in self.collection.scenes.iter_mut().zip(&self.built) {
+            for (layer, built) in scene.layers.iter_mut().zip(&built.sources) {
+                let (Some(_), Some(source)) = (layer.pending, built.source) else { continue };
+                let size = engine.source_size(source);
+                if size.0 == 0 || size.1 == 0 {
+                    continue;
+                }
+                layer.settle(size);
+                settled = true;
+                if let Some(handle) = built.layers[slot(Canvas::Horizontal)] {
+                    engine.place_layer(handle, Canvas::Horizontal, layer.placement_h, layer.transform_h);
+                }
+            }
+        }
+        if settled {
+            self.changed();
+            self.save();
+        }
+    }
+
+    /// Places every layer again, after the canvases change their size.
+    pub fn place_all(&self, engine: &Engine) {
+        for (scene, built) in self.collection.scenes.iter().zip(&self.built) {
+            for (layer, built) in scene.layers.iter().zip(&built.sources) {
+                for canvas in Canvas::BOTH {
+                    if let Some(handle) = built.layers[slot(canvas)] {
+                        engine.place_layer(handle, canvas, layer.placement(canvas), layer.transform(canvas));
+                    }
+                }
+            }
         }
     }
 
@@ -338,6 +524,14 @@ impl Stage {
         }
     }
 
+    /// The stroke and the glow of a source, in every scene that shows it.
+    pub fn set_effects(&mut self, engine: &Engine, index: usize, effects: Effects) {
+        let Some(source) = self.source(index) else { return };
+        engine.set_effects(source, &effects);
+        self.for_each_sharing(self.collection.current, index, |layer| layer.effects = effects);
+        self.changed();
+    }
+
     /// The size of the picture of a source, if it has one yet.
     pub fn source_size(&self, engine: &Engine, index: usize) -> Option<(u32, u32)> {
         let size = engine.source_size(self.source(index)?);
@@ -356,7 +550,7 @@ impl Stage {
         };
         let settings = engine.source_settings(source);
         if settings.is_object() {
-            self.collection.scenes[scene].layers[index].settings = settings;
+            self.for_each_sharing(scene, index, |layer| layer.settings = settings.clone());
             self.changed();
         }
     }
@@ -384,24 +578,26 @@ impl Stage {
     }
 }
 
-fn build_scene(engine: &Engine, scene: &Scene) -> Built {
-    let scenes = Canvas::BOTH.map(|canvas| {
-        let handle = engine.create_scene(canvas, &scene.name);
-        if handle.is_none() {
-            log::error(&format!("No se pudo crear la escena «{}» ({canvas:?})", scene.name));
-        }
-        handle
-    });
-    // Each new layer goes on top: from the bottom one up.
-    let mut sources: Vec<BuiltSource> =
-        scene.layers.iter().rev().map(|layer| make_source(engine, &scenes, layer)).collect();
-    sources.reverse();
-    Built { scenes, sources }
+fn not_created(name: &str) -> String {
+    trf("No se pudo crear la fuente «{}».", "The source «{}» could not be created.", &[name])
 }
 
-/// Makes the source of `layer` and puts it on top of both scenes.
-fn make_source(engine: &Engine, scenes: &[Option<SceneHandle>; 2], layer: &Layer) -> BuiltSource {
-    let Some(source) = engine.create_source(layer.kind.engine_type(), &layer.name, &layer.settings) else {
+/// Makes the source of `layer`, or takes `shared` (the one another layer shows),
+/// and puts it on top of both scenes.
+fn make_source(
+    engine: &Engine,
+    scenes: &[Option<SceneHandle>; 2],
+    layer: &Layer,
+    shared: Option<SourceHandle>,
+) -> BuiltSource {
+    let source = match shared {
+        Some(source) => engine.share_source(source),
+        None => engine.create_source(layer.kind.engine_type(), &layer.name, &layer.settings),
+    };
+    if let (Some(source), None) = (source, shared) {
+        engine.set_effects(source, &layer.effects);
+    }
+    let Some(source) = source else {
         log::error(&format!("No se pudo crear la fuente «{}» ({:?})", layer.name, layer.kind));
         return BuiltSource { source: None, layers: [None, None] };
     };
@@ -412,6 +608,16 @@ fn make_source(engine: &Engine, scenes: &[Option<SceneHandle>; 2], layer: &Layer
         Some(layer_handle)
     });
     BuiltSource { source: Some(source), layers }
+}
+
+/// Takes a source out of its scene and gives it back.
+fn discard(engine: &Engine, built: BuiltSource) {
+    for layer in built.layers.into_iter().flatten() {
+        engine.remove_layer(layer);
+    }
+    if let Some(source) = built.source {
+        engine.release_source(source);
+    }
 }
 
 fn release_built(engine: &Engine, built: Built) {

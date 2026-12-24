@@ -16,6 +16,10 @@ use crate::theme;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
     AddSource(Kind),
+    /// A source of another scene, also in this one: its scene and its place there.
+    AddShared(usize, usize),
+    /// The scenes to a file, with the addresses of the web pages or without them.
+    Export(bool),
     Fit,
     Stretch,
     Centre,
@@ -66,6 +70,8 @@ const ROW: f32 = 28.0;
 const TITLE: f32 = 26.0;
 const SEPARATOR: f32 = 9.0;
 const PADDING: f32 = 6.0;
+/// Taller than this, a menu scrolls.
+const TALLEST: f32 = 620.0;
 
 enum Outcome {
     Open,
@@ -74,6 +80,7 @@ enum Outcome {
 }
 
 impl OpenMenu {
+    /// The size of everything in it.
     fn size(&self, ctx: &egui::Context) -> egui::Vec2 {
         let measure = |text: &str, font| {
             ctx.fonts_mut(|fonts| fonts.layout_no_wrap(text.to_string(), font, theme::TEXTO).size().x)
@@ -101,6 +108,8 @@ impl OpenMenu {
 
     fn show(&mut self, ctx: &egui::Context) -> Outcome {
         self.frames += 1;
+        let content = self.size(ctx);
+        let shown = vec2(content.x, content.y.min(TALLEST));
         let builder = egui::ViewportBuilder::default()
             .with_title("SharkStream")
             .with_decorations(false)
@@ -109,66 +118,22 @@ impl OpenMenu {
             .with_always_on_top()
             .with_active(true)
             .with_position(self.at)
-            .with_inner_size(self.size(ctx));
+            .with_inner_size(shown);
         let frames = self.frames;
         let entries = &self.entries;
         ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("menu-flotante"), builder, |ui, _class| {
-            let full = ui.max_rect();
-            ui.painter().rect(full, 0.0, theme::PANEL_ELEVADO, Stroke::new(1.0, theme::BORDE), StrokeKind::Inside);
+            let window = ui.max_rect();
+            ui.painter().rect(window, 0.0, theme::PANEL_ELEVADO, Stroke::new(1.0, theme::BORDE), StrokeKind::Inside);
             let mut outcome = Outcome::Open;
-            let mut y = full.top() + PADDING;
-            for entry in entries {
-                match entry {
-                    Entry::Title(text) => {
-                        let rect = egui::Rect::from_min_size(pos2(full.left(), y), vec2(full.width(), TITLE));
-                        ui.painter().text(
-                            rect.left_center() + vec2(12.0, 0.0),
-                            egui::Align2::LEFT_CENTER,
-                            text,
-                            theme::bold(theme::TAM_TEXTO_PEQUENO),
-                            theme::TEXTO_SECUNDARIO,
-                        );
-                        y += TITLE;
-                    }
-                    Entry::Separator => {
-                        let middle = y + SEPARATOR / 2.0;
-                        ui.painter().hline(
-                            full.left() + 8.0..=full.right() - 8.0,
-                            middle,
-                            Stroke::new(1.0, theme::BORDE),
-                        );
-                        y += SEPARATOR;
-                    }
-                    Entry::Item { label, shortcut, enabled, command } => {
-                        let rect = egui::Rect::from_min_size(pos2(full.left() + 4.0, y), vec2(full.width() - 8.0, ROW));
-                        let sense = if *enabled { Sense::click() } else { Sense::hover() };
-                        let response = ui.allocate_rect(rect, sense);
-                        if *enabled && response.hovered() {
-                            ui.painter().rect_filled(rect, theme::RADIO_LISTA, theme::BORDE);
-                        }
-                        let color = if *enabled { theme::TEXTO } else { theme::TEXTO_DESACTIVADO };
-                        ui.painter().text(
-                            rect.left_center() + vec2(8.0, 0.0),
-                            egui::Align2::LEFT_CENTER,
-                            label,
-                            theme::body(theme::TAM_TEXTO),
-                            color,
-                        );
-                        if !shortcut.is_empty() {
-                            ui.painter().text(
-                                rect.right_center() - vec2(8.0, 0.0),
-                                egui::Align2::RIGHT_CENTER,
-                                *shortcut,
-                                theme::body(theme::TAM_TEXTO_PEQUENO),
-                                theme::TEXTO_SECUNDARIO,
-                            );
-                        }
-                        if response.clicked() {
-                            outcome = Outcome::Chosen(*command);
-                        }
-                        y += ROW;
-                    }
-                }
+            if content.y > shown.y {
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    let full = egui::Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), content.y));
+                    // The room it takes, below what can be clicked.
+                    ui.allocate_rect(full, Sense::hover());
+                    draw_entries(ui, full, entries, &mut outcome);
+                });
+            } else {
+                draw_entries(ui, window, entries, &mut outcome);
             }
             let (escape, close, focused) = ui.input(|input| {
                 (input.key_pressed(Key::Escape), input.viewport().close_requested(), input.viewport().focused)
@@ -179,6 +144,62 @@ impl OpenMenu {
             }
             outcome
         })
+    }
+}
+
+/// The entries of a menu, one under the other inside `full`.
+fn draw_entries(ui: &mut egui::Ui, full: egui::Rect, entries: &[Entry], outcome: &mut Outcome) {
+    let mut y = full.top() + PADDING;
+    for entry in entries {
+        match entry {
+            Entry::Title(text) => {
+                let rect = egui::Rect::from_min_size(pos2(full.left(), y), vec2(full.width(), TITLE));
+                ui.painter().text(
+                    rect.left_center() + vec2(12.0, 0.0),
+                    egui::Align2::LEFT_CENTER,
+                    text,
+                    theme::bold(theme::TAM_TEXTO_PEQUENO),
+                    theme::TEXTO_SECUNDARIO,
+                );
+                y += TITLE;
+            }
+            Entry::Separator => {
+                let middle = y + SEPARATOR / 2.0;
+                ui.painter().hline(full.left() + 8.0..=full.right() - 8.0, middle, Stroke::new(1.0, theme::BORDE));
+                y += SEPARATOR;
+            }
+            Entry::Item { label, shortcut, enabled, command } => {
+                let rect = egui::Rect::from_min_size(pos2(full.left() + 4.0, y), vec2(full.width() - 8.0, ROW));
+                let sense = if *enabled { Sense::click() } else { Sense::hover() };
+                let response = ui.allocate_rect(rect, sense);
+                if *enabled && response.hovered() {
+                    ui.painter().rect_filled(rect, theme::RADIO_LISTA, theme::BORDE);
+                }
+                let color = if *enabled { theme::TEXTO } else { theme::TEXTO_DESACTIVADO };
+                // The names of sources are as long as their owner wants.
+                let galley = egui::WidgetText::from(label.as_str()).into_galley(
+                    ui,
+                    Some(egui::TextWrapMode::Truncate),
+                    rect.width() - 16.0,
+                    theme::body(theme::TAM_TEXTO),
+                );
+                let at = pos2(rect.left() + 8.0, rect.center().y - galley.size().y / 2.0);
+                ui.painter().galley_with_override_text_color(at, galley, color);
+                if !shortcut.is_empty() {
+                    ui.painter().text(
+                        rect.right_center() - vec2(8.0, 0.0),
+                        egui::Align2::RIGHT_CENTER,
+                        *shortcut,
+                        theme::body(theme::TAM_TEXTO_PEQUENO),
+                        theme::TEXTO_SECUNDARIO,
+                    );
+                }
+                if response.clicked() {
+                    *outcome = Outcome::Chosen(*command);
+                }
+                y += ROW;
+            }
+        }
     }
 }
 
@@ -193,11 +214,50 @@ impl SharkStreamApp {
         window + point.to_vec2()
     }
 
+    /// Opens a menu at `point` of the window, higher if it would end below the
+    /// window: there may be no more screen.
+    fn open_menu(&mut self, ctx: &egui::Context, point: Pos2, entries: Vec<Entry>, target: Option<Target>) {
+        let mut menu = OpenMenu { entries, at: Pos2::ZERO, target, frames: 0 };
+        let height = menu.size(ctx).y.min(TALLEST);
+        let top = point.y.min(ctx.content_rect().bottom() - height).max(0.0);
+        menu.at = Self::on_screen(ctx, pos2(point.x, top));
+        self.menu = Some(menu);
+    }
+
     /// The menu to add a source, opening at `point` of the window.
     pub(super) fn open_add_menu(&mut self, ctx: &egui::Context, point: Pos2) {
         let mut entries = vec![Entry::Title(tr("Añadir fuente", "Add a source").to_string())];
         entries.extend(Kind::ALL.into_iter().map(|kind| item(kind.name(), "", true, Command::AddSource(kind))));
-        self.menu = Some(OpenMenu { entries, at: Self::on_screen(ctx, point), target: None, frames: 0 });
+        let others = self.stage.as_ref().map(|stage| (stage, stage.shareable_sources()));
+        if let Some((stage, others)) = others.filter(|(_, others)| !others.is_empty()) {
+            entries.push(Entry::Separator);
+            entries.push(Entry::Title(tr("La misma de otra escena", "The same one of another scene").to_string()));
+            entries.extend(others.into_iter().map(|(scene, index, layer)| {
+                let label = format!("{} · {}", layer.name, stage.scenes()[scene].name);
+                item(&label, "", true, Command::AddShared(scene, index))
+            }));
+        }
+        self.open_menu(ctx, point, entries, None);
+    }
+
+    /// The menu to export the scenes, opening at `point` of the window.
+    pub(super) fn open_export_menu(&mut self, ctx: &egui::Context, point: Pos2) {
+        let entries = vec![
+            Entry::Title(tr("Exportar todas las escenas", "Export every scene").to_string()),
+            item(
+                tr("Para mí: con los enlaces de las fuentes web", "For me: with the links of the web sources"),
+                "",
+                true,
+                Command::Export(true),
+            ),
+            item(
+                tr("Para compartir: sin esos enlaces", "To share: without those links"),
+                "",
+                true,
+                Command::Export(false),
+            ),
+        ];
+        self.open_menu(ctx, point, entries, None);
     }
 
     /// The menu of a source on a canvas, opening at `point` of the window.
@@ -239,7 +299,7 @@ impl SharkStreamApp {
             item(if free { tr("Bloquear", "Lock") } else { tr("Desbloquear", "Unlock") }, "", true, Command::Lock),
             item(tr("Quitar", "Remove"), tr("Supr", "Del"), true, Command::Remove),
         ];
-        self.menu = Some(OpenMenu { entries, at: Self::on_screen(ctx, point), target: Some(target), frames: 0 });
+        self.open_menu(ctx, point, entries, Some(target));
     }
 
     /// Shows the open menu, if any, and does what was chosen.
@@ -317,9 +377,18 @@ impl SharkStreamApp {
 
     /// Does a command of a menu or a key.
     fn run(&mut self, command: Command, target: Option<Target>) {
+        if let Command::Export(links) = command {
+            self.export_scenes(links);
+            return;
+        }
         let (Some(stage), Ok(engine)) = (&mut self.stage, &self.engine) else { return };
-        if let Command::AddSource(kind) = command {
-            match stage.add_layer(engine, kind) {
+        if let Command::AddSource(_) | Command::AddShared(..) = command {
+            let added = match command {
+                Command::AddShared(scene, index) => stage.add_shared(engine, scene, index),
+                Command::AddSource(kind) => stage.add_layer(engine, kind),
+                _ => return,
+            };
+            match added {
                 Ok(()) => self.panel.select(Some(0)),
                 Err(message) => self.notice = Some(Notice::Failed(message)),
             }
@@ -377,7 +446,7 @@ impl SharkStreamApp {
                 stage.remove_layer(engine, index);
                 self.panel.select(None);
             }
-            Command::AddSource(_) => {}
+            Command::AddSource(_) | Command::AddShared(..) | Command::Export(_) => {}
         }
         stage.save();
     }

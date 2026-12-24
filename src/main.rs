@@ -11,8 +11,9 @@ mod widgets;
 
 use std::process::ExitCode;
 
-use sharkstream::scenes::{Canvas, Collection, Kind};
-use sharkstream::{i18n, log, paths};
+use sharkstream::scenes::{Canvas, Collection, Effects, Kind, Placement, Transform};
+use sharkstream::settings::Resolution;
+use sharkstream::{i18n, import, log, paths};
 
 /// Starts the engine without a window, shows the screen, records a few seconds
 /// and closes: the test the build runs to know the engine works. The result is
@@ -95,7 +96,7 @@ fn identify() {
 }
 
 fn test_engine() -> ExitCode {
-    let engine = match engine::Engine::start() {
+    let engine = match engine::Engine::start(Resolution::FullHd) {
         Ok(engine) => engine,
         Err(error) => {
             log::error(&format!("PRUEBA DEL MOTOR: no arrancó ({})", error.message()));
@@ -121,8 +122,12 @@ fn test_engine() -> ExitCode {
         let transform = sharkstream::scenes::Transform { crop, flip_h: true, ..Default::default() };
         stage.arrange(&engine, 0, Canvas::Vertical, placement, transform);
     }
+    test_shared_sources(&engine, &mut stage);
     // A fade, the transition by default (if it cannot be made, the log has the error).
     engine.configure_transition(&sharkstream::settings::Transition::default());
+    if let Err(problem) = test_effects(&engine, &mut stage) {
+        log::error(&format!("PRUEBA DEL MOTOR: el contorno y el brillo fallaron ({problem})"));
+    }
     engine.start_sound("", "");
     log::info(&format!(
         "PRUEBA DEL MOTOR: {} salidas de sonido, {} micrófonos",
@@ -133,8 +138,16 @@ fn test_engine() -> ExitCode {
         Some(encoder) => log::info(&format!("PRUEBA DEL MOTOR: codificador {}", encoder.name())),
         None => log::error("PRUEBA DEL MOTOR: sin codificador de video"),
     }
-    // Each canvas, one after the other.
-    let recorded = test_recording(&engine, Canvas::Horizontal).and_then(|()| test_recording(&engine, Canvas::Vertical));
+    // Each canvas, one after the other; then the canvases go to 2K, recorded as
+    // they are and scaled down.
+    let recorded = test_recording(&engine, Canvas::Horizontal, Resolution::FullHd)
+        .and_then(|()| {
+            let done = engine.resize_canvases(Resolution::TwoK);
+            stage.place_all(&engine);
+            done.then_some(()).ok_or_else(|| "los lienzos no pasaron a 2K".to_string())
+        })
+        .and_then(|()| test_recording(&engine, Canvas::Horizontal, Resolution::TwoK))
+        .and_then(|()| test_recording(&engine, Canvas::Vertical, Resolution::FullHd));
     stage.release(&engine);
     drop(engine);
     if let Err(problem) = recorded {
@@ -150,13 +163,105 @@ fn test_engine() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// One source in two scenes, separated afterwards; and the scenes exported and
+/// brought back. Ends in the first scene.
+fn test_shared_sources(engine: &engine::Engine, stage: &mut stage::Stage) {
+    stage.add_scene(engine);
+    let shared = stage.add_shared(engine, 0, 0);
+    let scenes = stage.also_in(0).len();
+    let separated = shared.and_then(|()| stage.separate(engine, 0));
+    if separated.is_err() || scenes != 1 || !stage.also_in(0).is_empty() || !stage.layer_works(0) {
+        log::error("PRUEBA DEL MOTOR: una fuente no se pudo compartir entre dos escenas");
+    }
+    match import::read(&stage.export(true)) {
+        Ok(imported) => stage.import(engine, imported.scenes),
+        Err(error) => log::error(&format!("PRUEBA DEL MOTOR: {}", error.message())),
+    }
+    stage.settle(engine);
+    log::info(&format!("PRUEBA DEL MOTOR: {} escenas tras exportar e importar", stage.scenes().len()));
+    stage.select_scene(engine, 0);
+}
+
+/// The icon of the application with a green stroke and a red glow, looked at in
+/// the preview. The picture is left in the data folder. Ends in the first scene.
+fn test_effects(engine: &engine::Engine, stage: &mut stage::Stage) -> Result<(), String> {
+    use std::time::{Duration, Instant};
+
+    let file = paths::data_dir().join("prueba-de-imagen.png");
+    std::fs::write(&file, include_bytes!("../assets/icons/sharkstream.png")).map_err(|error| error.to_string())?;
+    stage.add_scene(engine);
+    stage.add_layer(engine, Kind::Image)?;
+    stage.set_text(engine, 0, "file", &file.to_string_lossy());
+    stage.arrange(engine, 0, Canvas::Horizontal, Placement::FULL, Transform::default());
+    let effects = Effects {
+        stroke: true,
+        stroke_color: [0, 255, 0],
+        stroke_size: 20.0,
+        glow: true,
+        glow_color: [255, 0, 0],
+        glow_size: 100.0,
+        glow_strength: 1.0,
+    };
+    stage.set_effects(engine, 0, effects);
+
+    // The icon has a margin of about 8 of its 256 pixels: on a canvas 540 high it
+    // starts at x = 210, the stroke is around 222 and further out there is glow.
+    let (width, height) = (960, 540);
+    let mut pixels = vec![0; (width * height * 4) as usize];
+    let mut seen = 0;
+    let started = Instant::now();
+    let result = loop {
+        engine.preview_request(Canvas::Horizontal, width, height);
+        if engine.preview_frame(Canvas::Horizontal, &mut seen, &mut pixels) == Some((width, height)) {
+            let at = |x: u32| {
+                let start = ((height / 2 * width + x) * 4) as usize;
+                [pixels[start], pixels[start + 1], pixels[start + 2]]
+            };
+            let (stroke, glow, outside) = (at(222), at(213), at(100));
+            let green = stroke[1] > 200 && stroke[0] < 80 && stroke[2] < 80;
+            let red = glow[0] > 60 && glow[1] < 60 && glow[2] < 60;
+            if green && red && outside == [0, 0, 0] {
+                break Ok(());
+            }
+            if started.elapsed() > Duration::from_secs(8) {
+                break Err(format!("contorno {stroke:?}, brillo {glow:?}, fuera {outside:?}"));
+            }
+        } else if started.elapsed() > Duration::from_secs(12) {
+            break Err("la vista previa no llegó".into());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    engine.preview_request(Canvas::Horizontal, 0, 0);
+    let _ = std::fs::write(paths::data_dir().join("prueba-de-imagen.bmp"), bitmap(width, height, &pixels));
+    // Off again: the filter goes away.
+    stage.set_effects(engine, 0, Effects::default());
+    stage.select_scene(engine, 0);
+    if result.is_ok() {
+        log::info("PRUEBA DEL MOTOR: contorno y brillo correctos");
+    }
+    result
+}
+
+/// A picture (RGBA) as a file of Windows, to look at it.
+fn bitmap(width: u32, height: u32, pixels: &[u8]) -> Vec<u8> {
+    let mut file = b"BM".to_vec();
+    for number in [54 + pixels.len() as u32, 0, 54, 40, width, height.wrapping_neg(), 1 | 32 << 16] {
+        file.extend(number.to_le_bytes());
+    }
+    file.extend([0; 24]);
+    file.extend(pixels.as_chunks::<4>().0.iter().flat_map(|pixel| [pixel[2], pixel[1], pixel[0], 255]));
+    file
+}
+
 /// Records three seconds of `canvas` into the data folder and checks the file
 /// is there.
-fn test_recording(engine: &engine::Engine, canvas: Canvas) -> Result<(), String> {
+fn test_recording(engine: &engine::Engine, canvas: Canvas, resolution: Resolution) -> Result<(), String> {
     use std::time::{Duration, Instant};
 
     let folder = paths::data_dir().join("prueba-de-grabacion");
-    let file = engine.start_recording(&folder, canvas).map_err(|error| format!("{canvas:?}: {}", error.message()))?;
+    let file = engine
+        .start_recording(&folder, canvas, resolution)
+        .map_err(|error| format!("{canvas:?}: {}", error.message()))?;
     std::thread::sleep(Duration::from_secs(3));
     engine.stop_recording();
     let waiting = Instant::now();
@@ -169,7 +274,7 @@ fn test_recording(engine: &engine::Engine, canvas: Canvas) -> Result<(), String>
     engine.recording_end().map_err(|error| error.message())?;
     let size =
         std::fs::metadata(&file).map(|data| data.len()).map_err(|error| format!("{}: {error}", file.display()))?;
-    log::info(&format!("PRUEBA DEL MOTOR: grabación {canvas:?} de {size} bytes en {}", file.display()));
+    log::info(&format!("PRUEBA DEL MOTOR: grabación {canvas:?} {resolution:?} de {size} bytes en {}", file.display()));
     let _ = std::fs::remove_dir_all(&folder);
     if size == 0 {
         return Err("el archivo quedó vacío".into());

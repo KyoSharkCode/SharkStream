@@ -16,6 +16,11 @@ escrita en Rust (la ventana es nativa, sin navegador embebido). Está en acceso 
 - **Tu avatar por Spout2.** Llega directo desde tu programa de avatar por la tarjeta gráfica,
   con fondo transparente y sin capturar ventanas.
 - **Fuentes.** Pantalla, ventana, juego, cámara, imagen y web, para tus alertas, chat y metas.
+- **Tus escenas, contigo.** Importa el archivo de escenas de otros programas de streaming y
+  exporta las tuyas, con los enlaces de tus fuentes web o sin ellos. La misma fuente puede
+  estar en varias escenas, con un sitio distinto en cada una.
+- **Contorno y brillo.** Un borde del color y el grosor que quieras y una luz alrededor de tu
+  avatar, de una imagen o de una página, sin instalar nada aparte.
 - **Edición con el ratón.** Mueve, cambia el tamaño, recorta, gira y voltea cada fuente en su
   vista previa, con imán a los bordes y al centro.
 - **Transiciones.** Corte, desvanecido o stinger: un video con transparencia que pasa por
@@ -27,7 +32,7 @@ escrita en Rust (la ventana es nativa, sin navegador embebido). Está en acceso 
 - **Plugin para Stream Deck.** Escenas, directo, grabación, sonido, fuentes y la información
   del directo desde sus botones, que muestran lo que pasa en la app. Se instala desde Ajustes.
 - **Graba y transmite con la tarjeta gráfica** (NVENC, AMF o QuickSync) o, si no hay, con el
-  procesador. Las grabaciones son MP4 que siguen siendo legibles si el equipo se apaga a
+  procesador, en 1080p o en 2K. Las grabaciones son MP4 que siguen siendo legibles si el equipo se apaga a
   mitad, y van a la carpeta `SharkStream` de tus videos.
 - **En español y en inglés:** sigue el idioma de Windows o el que elijas en Ajustes.
 

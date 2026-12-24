@@ -32,8 +32,17 @@ Twitch desde la aplicación: el título, la categoría y las etiquetas del direc
 actividad del canal (seguidores, suscripciones, bits, raids y canjes). Y el plugin para
 Stream Deck: escenas, directo, grabación, sonido, fuentes e información del directo.
 
+## La 0.1.5
+
+Importar escenas de un archivo (las exportadas por SharkStream y las de otros programas de
+streaming) y exportarlas; la misma fuente en varias escenas; y 1080p o 2K, por separado,
+para la grabación y para el directo; y contorno y brillo propios para las fuentes con fondo
+transparente (avatar, imagen y web). El directo en 2K queda a prueba: Twitch lo ofrece con
+su emisión mejorada, que está por hacer.
+
 ## Más adelante
 
 Sin orden cerrado: filtros para las fuentes, textos y videos como fuente, el sonido de una
-aplicación concreta, atajos de teclado globales, compartir una fuente entre escenas y
-deshacer.
+aplicación concreta, atajos de teclado globales, deshacer y la emisión mejorada de Twitch
+(la que admite 2K). Al llegar los textos, los videos y los filtros, la importación de
+escenas tiene que traerlos.
