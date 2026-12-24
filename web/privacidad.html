@@ -45,10 +45,13 @@
     <ol>
       <li><b>Al conectar tu cuenta de Twitch.</b> Lo haces tú, desde Ajustes, con un código que
         confirmas en la web de Twitch: SharkStream nunca ve tu contraseña. Desde entonces, al abrirse y
-        mientras está abierta, habla con Twitch (<code>id.twitch.tv</code> y <code>api.twitch.tv</code>)
-        para mantener la sesión y pedir tu clave de transmisión. Pide permiso para leer esa clave, cambiar
-        la información del canal y leer y escribir en tu chat. Lo que aún no tiene su sitio en la aplicación
-        (el título y el chat) no se usa.</li>
+        mientras está abierta, habla con Twitch (<code>id.twitch.tv</code>, <code>api.twitch.tv</code> y
+        <code>eventsub.wss.twitch.tv</code>) para mantener la sesión, pedir tu clave de transmisión, leer y
+        cambiar el título, la categoría y las etiquetas de tu canal, y mostrarte su actividad: seguidores,
+        suscripciones, bits, raids y canjes de puntos. Los permisos que pide son para eso y para leer y
+        escribir en tu chat, que aún no tiene su sitio en la aplicación y no se usa. Los nombres y los
+        mensajes de la actividad solo se muestran: no se guardan en ningún sitio y desaparecen al cerrar
+        SharkStream.</li>
       <li><b>Al transmitir.</b> Tu imagen y tu sonido van a los servidores de Twitch, desde que pulsas
         el botón del directo hasta que lo terminas. Antes pregunta a Twitch (<code>ingest.twitch.tv</code>)
         cuál es el servidor más cercano.</li>
@@ -81,6 +84,16 @@
         privada. Solo salen de tu equipo si tú los compartes.</li>
       <li><b>Los datos de las páginas</b> de tus fuentes web (sus cookies y su caché).</li>
     </ul>
+
+    <h2>El control desde Stream Deck</h2>
+    <p>Está apagado hasta que lo activas en Ajustes. Con él, el plugin de Stream Deck habla con SharkStream
+      dentro de tu equipo, sin salir a internet: le pide lo que pulsas y recibe los nombres de tus escenas y
+      fuentes, el estado del directo, de la grabación y del sonido, y el título, la categoría y las etiquetas
+      de tu canal. Nunca recibe la clave de transmisión ni tu sesión de Twitch. Se reconocen con una clave que
+      cambia cada vez y que está en la carpeta de datos mientras SharkStream está abierta. Lo que eliges para
+      cada botón lo guarda la aplicación Stream Deck.</p>
+
+    <h2>Borrar tus datos</h2>
     <p>Las versiones anteriores a la 0.1.3 usaban la carpeta <code>%APPDATA%\SharkStream</code>. La
       primera vez que se abre, la 0.1.3 copia todo a la carpeta nueva y deja la antigua como estaba, por si
       hiciera falta: cuando veas que todo está en su sitio, puedes borrarla.</p>
@@ -124,10 +137,13 @@
     <ol>
       <li><b>When you connect your Twitch account.</b> You do it, from Settings, with a code you confirm on
         the Twitch website: SharkStream never sees your password. From then on, when it opens and while it is
-        open, it talks to Twitch (<code>id.twitch.tv</code> and <code>api.twitch.tv</code>) to keep the
-        session and ask for your stream key. It asks for permission to read that key, change the information
-        of the channel and read and write in your chat. What has no place in the application yet (the title
-        and the chat) is not used.</li>
+        open, it talks to Twitch (<code>id.twitch.tv</code>, <code>api.twitch.tv</code> and
+        <code>eventsub.wss.twitch.tv</code>) to keep the session, ask for your stream key, read and change the
+        title, the category and the tags of your channel, and show you its activity: follows, subscriptions,
+        bits, raids and channel point redemptions. The permissions it asks for are for that and for reading and
+        writing in your chat, which has no place in the application yet and is not used. The names and the
+        messages of the activity are only shown: they are not stored anywhere and are gone when you close
+        SharkStream.</li>
       <li><b>When you stream.</b> Your picture and your sound go to the servers of Twitch, from when you press
         the stream button until you end it. Before that it asks Twitch (<code>ingest.twitch.tv</code>) which
         server is the closest.</li>
@@ -158,6 +174,16 @@
         part. They only leave your computer if you share them.</li>
       <li><b>The data of the pages</b> of your web sources (their cookies and cache).</li>
     </ul>
+
+    <h2>The control from Stream Deck</h2>
+    <p>It is off until you turn it on in Settings. With it, the Stream Deck plugin talks to SharkStream inside
+      your computer, without going out to the internet: it asks for what you press and receives the names of
+      your scenes and sources, the state of the stream, the recording and the sound, and the title, the
+      category and the tags of your channel. It never receives the stream key or your Twitch session. They
+      recognise each other with a key that changes every time and is in the data folder while SharkStream is
+      open. What you choose for each key is kept by the Stream Deck application.</p>
+
+    <h2>Deleting your data</h2>
     <p>Versions before 0.1.3 used the folder <code>%APPDATA%\SharkStream</code>. The first time it opens,
       0.1.3 copies everything to the new folder and leaves the old one as it was, just in case: once you see
       that everything is in its place, you can delete it.</p>

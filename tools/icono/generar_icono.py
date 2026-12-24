@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Genera el icono de SharkStream (assets/icons/sharkstream.svg, .png y .ico).
+"""Genera el icono de SharkStream (assets/icons/sharkstream.svg, .png y .ico) y el de su
+plugin para Stream Deck (imgs/plugin.png y @2x).
 
 Sigue el sistema de los iconos de la familia Shark (SharkCut, SharkPaint, SharkTools):
 cuadro redondeado azul abisal, la aleta en bioluz y un borde que distingue cada
@@ -18,6 +19,7 @@ from PIL import Image, ImageDraw
 
 RAIZ = pathlib.Path(__file__).resolve().parents[2]
 DESTINO = RAIZ / "assets" / "icons"
+PLUGIN = RAIZ / "streamdeck" / "com.kyosumivt.sharkstream.sdPlugin" / "imgs"
 
 ABISAL, BIOLUZ, LAVANDA, CORAL = "#0A1030", "#6FE3F0", "#BDB0E6", "#F25C7A"
 ESCALA = 7.3  # rejilla de 24 × 24 dentro del cuadro de 256 px
@@ -119,6 +121,8 @@ def main():
     capas = [dibujar(t, ondas=t >= 32) for t in tamanos]
     capas[-1].save(DESTINO / "sharkstream.ico", format="ICO", sizes=[(t, t) for t in tamanos],
                    append_images=capas[:-1])
+    dibujar(256).save(PLUGIN / "plugin.png")
+    dibujar(512).save(PLUGIN / "plugin@2x.png")
 
 
 if __name__ == "__main__":

@@ -66,6 +66,7 @@ impl SharkStreamApp {
                     self.transition_section(ui, &mut changes);
                     self.stream_section(ui, &mut changes);
                     self.account_section(ui);
+                    self.stream_deck_section(ui);
                     about::section(ui);
                     ui.add_space(16.0);
                 });
@@ -309,6 +310,9 @@ impl SharkStreamApp {
     }
 
     fn account_section(&mut self, ui: &mut Ui) {
+        if std::mem::take(&mut self.show_account) {
+            ui.scroll_to_cursor(Some(egui::Align::Min));
+        }
         let mut action = None;
         card(ui, tr("Cuenta de Twitch", "Twitch account"), |ui| match &self.account {
             Account::Checking => {
@@ -401,7 +405,7 @@ impl SharkStreamApp {
             }
             Some(AccountAction::Cancel) => {
                 self.twitch.cancel();
-                self.account = Account::NotConnected;
+                self.back_to_account();
             }
             Some(AccountAction::Disconnect) => self.twitch.disconnect(),
             None => {}

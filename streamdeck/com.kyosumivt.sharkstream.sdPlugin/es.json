@@ -1,0 +1,32 @@
+{
+	"Name": "SharkStream",
+	"Description": "Maneja SharkStream desde tu Stream Deck: escenas, directo, grabación, sonido, fuentes y la información de tu canal de Twitch.",
+	"com.kyosumivt.sharkstream.scene": {
+		"Name": "Escena",
+		"Tooltip": "Cambia a una escena. Se ilumina mientras esa escena se ve."
+	},
+	"com.kyosumivt.sharkstream.stream": {
+		"Name": "Directo",
+		"Tooltip": "Inicia y termina el directo, con su tiempo en el botón.",
+		"States": [{ "Name": "Terminar" }, { "Name": "Iniciar" }]
+	},
+	"com.kyosumivt.sharkstream.record": {
+		"Name": "Grabación",
+		"Tooltip": "Empieza y termina la grabación, con su tiempo en el botón.",
+		"States": [{ "Name": "Terminar" }, { "Name": "Grabar" }]
+	},
+	"com.kyosumivt.sharkstream.mute": {
+		"Name": "Silenciar",
+		"Tooltip": "Silencia el micrófono o el sonido del equipo. En rojo mientras está en silencio.",
+		"States": [{ "Name": "Activar" }, { "Name": "Silenciar" }]
+	},
+	"com.kyosumivt.sharkstream.source": {
+		"Name": "Mostrar u ocultar una fuente",
+		"Tooltip": "Muestra u oculta una fuente de la escena que se ve.",
+		"States": [{ "Name": "Ocultar" }, { "Name": "Mostrar" }]
+	},
+	"com.kyosumivt.sharkstream.channel": {
+		"Name": "Información del directo",
+		"Tooltip": "Cambia de una vez el título, la categoría y las etiquetas de tu canal de Twitch."
+	}
+}

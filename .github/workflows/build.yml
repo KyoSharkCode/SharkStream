@@ -105,10 +105,35 @@ jobs:
           path: motor/salida
           if-no-files-found: error
 
+  # The plugin of the Stream Deck (streamdeck/): its tests, the official check of its format
+  # and the file that is installed with a double click.
+  streamdeck:
+    name: Plugin de Stream Deck
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      # The version of Node the Stream Deck application runs it with (manifest.json).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Tests
+        run: node --test "streamdeck/pruebas/*.test.mjs"
+      - name: Empaquetar
+        shell: pwsh
+        run: |
+          npx --yes @elgato/cli@1.10.8 pack --no-update-check -f -o dist streamdeck/com.kyosumivt.sharkstream.sdPlugin
+          if ($LASTEXITCODE -ne 0) { throw "El plugin no se pudo empaquetar ($LASTEXITCODE)" }
+          Move-Item dist\com.kyosumivt.sharkstream.streamDeckPlugin dist\SharkStream.streamDeckPlugin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SharkStream-plugin-stream-deck
+          path: dist/SharkStream.streamDeckPlugin
+          if-no-files-found: error
+
   # La aplicación, enlazada con el motor y probada con él.
   aplicacion:
     name: Aplicación (Windows)
-    needs: motor
+    needs: [motor, streamdeck]
     runs-on: windows-2025-vs2026
     env:
       # Sin el motor compilado, que la compilación falle en vez de dar un programa a medias.
@@ -155,6 +180,12 @@ jobs:
           name: SharkStream-motor-windows-x64
           path: motor/salida
 
+      - name: Bajar el plugin de Stream Deck
+        uses: actions/download-artifact@v4
+        with:
+          name: SharkStream-plugin-stream-deck
+          path: dist/SharkStream/streamdeck
+
       - name: Tests
         run: cargo test --release --lib
 
@@ -162,7 +193,7 @@ jobs:
         run: cargo build --release
 
       # La carpeta que se reparte: la aplicación dentro de la estructura del
-      # motor (bin, core y data) y los textos legales.
+      # motor (bin, core y data), el plugin de Stream Deck (ya en su sitio) y los textos legales.
       - name: Empaquetar
         shell: pwsh
         run: |

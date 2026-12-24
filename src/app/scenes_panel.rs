@@ -136,18 +136,7 @@ impl SharkStreamApp {
 
     /// The column on the right: the stream information and the chosen source.
     pub(super) fn details_column(&mut self, ui: &mut Ui) {
-        panel_frame().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            widgets::section(ui, tr("Información del directo", "Stream information"));
-            ui.add_space(4.0);
-            ui.label(small(
-                tr(
-                    "El título, la categoría y las etiquetas de Twitch, desde aquí. Llega en un próximo paso.",
-                    "The Twitch title, category and tags, from here. Coming in a next step.",
-                ),
-                theme::TEXTO_SECUNDARIO,
-            ));
-        });
+        self.stream_information(ui);
         ui.add_space(super::GAP);
 
         let (Some(stage), Ok(engine)) = (&mut self.stage, &self.engine) else { return };
