@@ -8,7 +8,7 @@ use sharkstream::i18n::{tr, trf};
 use sharkstream::log;
 use sharkstream::twitch::Event;
 
-use super::{clock, open_page, Notice, Page, SharkStreamApp};
+use super::{clock, decimal, open_page, Notice, Page, SharkStreamApp};
 use crate::engine::StreamState;
 use crate::theme;
 use crate::widgets::{self, ButtonKind};
@@ -227,7 +227,7 @@ impl SharkStreamApp {
                 let dropped = engine.map(dropped_share).unwrap_or(0.0);
                 let stop = widgets::button(ui, tr("Terminar directo", "End stream"), ButtonKind::Stop, true).clicked();
                 if dropped >= 0.5 {
-                    let warning = trf("{} % perdido", "{} % dropped", &[&format!("{dropped:.1}")]);
+                    let warning = trf("{} % perdido", "{} % dropped", &[&decimal(dropped, 1)]);
                     ui.label(small_bold(&warning, theme::AVISO)).on_hover_text(tr(
                         "Fotogramas que no llegaron a salir: la conexión o la tarjeta van justas.",
                         "Frames that could not go out: the connection or the graphics card are struggling.",

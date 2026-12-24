@@ -1,7 +1,6 @@
 //! The settings: the sound devices, the quality of the stream and the Twitch
-//! account. They take the place of the preview while
-//! open (the preview is a window of its own and would cover them); the sound
-//! meters stay visible underneath, to see which device is the right one.
+//! account. They take the place of the previews while open; the sound is still
+//! measured, to see which device is the right one.
 
 use eframe::egui::{self, Align, Layout, RichText, Ui};
 

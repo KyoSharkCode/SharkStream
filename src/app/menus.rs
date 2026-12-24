@@ -1,9 +1,8 @@
 //! Menus that float over everything: adding a source, and the quick
 //! transformations of a source (right click on a preview or on the list).
 //!
-//! The previews are windows of their own that cover whatever the interface
-//! draws where they are, its menus included; so these menus are drawn in a small
-//! window of their own (an egui viewport), on top of the previews.
+//! They are drawn in a small window of their own (an egui viewport), so a long
+//! menu can go past the edge of the main window.
 
 use eframe::egui::{self, pos2, vec2, Key, KeyboardShortcut, Modifiers, Pos2, Sense, Stroke, StrokeKind};
 
@@ -207,10 +206,15 @@ impl SharkStreamApp {
             item(tr("Voltear verticalmente", "Flip vertically"), "", free, Command::FlipV),
             item(tr("Restablecer transformación", "Reset transform"), "Ctrl+R", free, Command::Reset),
             Entry::Separator,
-            item(tr("Copiar transformación", "Copy transform"), "Ctrl+Shift+C", true, Command::CopyTransform),
+            item(
+                tr("Copiar transformación", "Copy transform"),
+                tr("Ctrl+Mayús+C", "Ctrl+Shift+C"),
+                true,
+                Command::CopyTransform,
+            ),
             item(
                 tr("Pegar transformación", "Paste transform"),
-                "Ctrl+Shift+V",
+                tr("Ctrl+Mayús+V", "Ctrl+Shift+V"),
                 free && self.transform_clipboard.is_some(),
                 Command::PasteTransform,
             ),
@@ -219,7 +223,7 @@ impl SharkStreamApp {
             item(tr("Enviar al fondo", "Send to back"), "", true, Command::Back),
             item(&trf("Ocultar en el lienzo {}", "Hide on the {} canvas", &[&canvas]), "", true, Command::Hide),
             item(if free { tr("Bloquear", "Lock") } else { tr("Desbloquear", "Unlock") }, "", true, Command::Lock),
-            item(tr("Quitar", "Remove"), "Supr", true, Command::Remove),
+            item(tr("Quitar", "Remove"), tr("Supr", "Del"), true, Command::Remove),
         ];
         self.menu = Some(OpenMenu { entries, at: Self::on_screen(ctx, point), target: Some(target), frames: 0 });
     }

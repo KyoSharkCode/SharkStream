@@ -56,9 +56,10 @@ static void *log_param;
 struct audio {
 	obs_source_t *source;
 	obs_volmeter_t *meter;
-	/* The loudest peak of the last update, in dB: the bits of a float, since
-	 * the meter writes it from the audio thread. */
-	volatile long peak;
+	/* The loudest peak of the last update on each side (left and right), in
+	 * dB: the bits of a float, since the meter writes it from the audio
+	 * thread. */
+	volatile long peaks[2];
 };
 
 static struct audio audio[SS_AUDIO_COUNT];
@@ -636,16 +637,12 @@ static void on_levels(void *param, const float magnitude[MAX_AUDIO_CHANNELS], co
 		      const float input_peak[MAX_AUDIO_CHANNELS])
 {
 	struct audio *entry = param;
-	float loudest = -INFINITY;
 
 	(void)magnitude;
 	(void)input_peak;
 	/* The mix is stereo: two channels. */
-	for (int i = 0; i < 2; i++) {
-		if (peak[i] > loudest)
-			loudest = peak[i];
-	}
-	store_peak(&entry->peak, loudest);
+	for (int i = 0; i < 2; i++)
+		store_peak(&entry->peaks[i], peak[i]);
 }
 
 /* The device `device_id`; "default" (or empty) is the one chosen in Windows,
@@ -659,7 +656,8 @@ static bool add_audio(int which, const char *type, const char *name, uint32_t ch
 {
 	struct audio *entry = &audio[which];
 
-	store_peak(&entry->peak, -INFINITY);
+	for (int i = 0; i < 2; i++)
+		store_peak(&entry->peaks[i], -INFINITY);
 
 	obs_data_t *settings = obs_data_create();
 	obs_data_set_string(settings, "device_id", device_or_default(device_id));
@@ -730,10 +728,13 @@ void ss_audio_set_volume(int which, float volume)
 		obs_source_set_volume(source, volume);
 }
 
-/* The loudest peak of the last moment, in dB (-inf in silence, 0 at most). */
-float ss_audio_peak(int which)
+/* The loudest peak of the last moment on one side (0 left, 1 right), in dB
+ * (-inf in silence, 0 at most). */
+float ss_audio_peak(int which, int channel)
 {
-	return audio_source(which) ? load_peak(&audio[which].peak) : -INFINITY;
+	if (channel < 0 || channel > 1 || !audio_source(which))
+		return -INFINITY;
+	return load_peak(&audio[which].peaks[channel]);
 }
 
 static void stop_audio(void)
@@ -824,6 +825,8 @@ static void on_recording_stop(void *param, calldata_t *data)
 	os_atomic_set_long(&recording_stop_code, (long)calldata_int(data, "code"));
 }
 
+static void release_recording(void);
+
 static bool prepare_recording(void)
 {
 	if (recording)
@@ -846,8 +849,11 @@ static bool prepare_recording(void)
 	/* The file is written by a process of its own (obs-ffmpeg-mux), and the
 	 * recording only counts as stopped once that process has closed it. */
 	recording = obs_output_create("ffmpeg_muxer", "Grabación", NULL, NULL);
-	if (!recording_video || !recording_audio || !recording)
+	if (!recording_video || !recording_audio || !recording) {
+		/* Nothing half made is kept: the next recording starts afresh. */
+		release_recording();
 		return false;
+	}
 
 	obs_encoder_set_video(recording_video, obs_get_video());
 	obs_encoder_set_audio(recording_audio, obs_get_audio());
@@ -1142,8 +1148,23 @@ static void release_stream(void)
 	}
 }
 
+/* ---- Sleep ---- */
+
+static os_inhibit_t *awake_request;
+
+/* Keeps the computer (and its screen) from going to sleep, or lets it again.
+ * Always from the same thread: Windows keeps the request per thread. */
+void ss_keep_awake(bool awake)
+{
+	if (!awake_request)
+		awake_request = os_inhibit_sleep_create("SharkStream");
+	os_inhibit_sleep_set_active(awake_request, awake);
+}
+
 void ss_engine_stop(void)
 {
+	os_inhibit_sleep_destroy(awake_request);
+	awake_request = NULL;
 	/* What uses the picture and the sound goes first. */
 	stop_previews();
 	release_stream();

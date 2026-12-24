@@ -169,8 +169,16 @@ El plan por etapas y su estado están en `README.md`.
 - La ventana está en `src/app/`: `mod.rs` (la distribución, las vistas previas, la
   grabación y las barras), `live.rs` (directo y cuenta), `mixer.rs` (mezclador),
   `scenes_panel.rs` (escenas y fuentes a la izquierda, la fuente elegida a la derecha) y
-  `settings_page.rs` (Ajustes). Los ajustes ocupan el sitio de las vistas previas, que
+  `settings_page.rs` (Ajustes). Lo que sigue pasando con la ventana minimizada (el directo,
+  la grabación, el cierre, la cuenta) va en `App::logic`, no en `App::ui`: minimizada, eframe
+  solo llama a la primera, y las vistas previas no se leen. Los ajustes ocupan el sitio de las vistas previas, que
   mientras tanto no se leen.
+- Una sola copia abierta (`src/instance.rs`, como en SharkDown): la segunda pide a la
+  primera que muestre su ventana y termina. `--probar-motor` no lo mira.
+- Durante una grabación o un directo, el equipo y la pantalla no se suspenden
+  (`ss_keep_awake`, siempre desde el hilo de la ventana).
+- El registro (`src/log.rs`) deja los enlaces web solo con su sitio: los de los overlays
+  llevan la clave de su dueña. El de la sesión anterior queda en `registro-anterior.txt`.
 - Pasos de la etapa 3 que faltan: mezclador con más
   sonidos, pistas 1–6 y VOD de Twitch; información del directo y actividad (EventSub,
   hará falta pedir más permisos a Twitch). En la ventana ya tienen su sitio, con un
@@ -185,7 +193,8 @@ El plan por etapas y su estado están en `README.md`.
 - Permisos pedidos: `channel:read:stream_key`, `channel:manage:broadcast`,
   `user:read:chat` y `user:write:chat` (estos tres para el título y el chat de etapas
   siguientes, sin volver a pedir permiso).
-- La sesión se guarda en `twitch.dat`, cifrada con DPAPI (`src/secret.rs`). Ni los tokens
+- La sesión se guarda en `twitch.dat`, cifrada con DPAPI (`src/secret.rs`). Solo se olvida
+  si Twitch la da por terminada, nunca por un fallo de la red. Ni los tokens
   ni la clave de transmisión se escriben nunca en el registro.
 - Todo lo de red va en hilos propios (`ureq`); la ventana recoge los resultados con
   `Twitch::events()` en cada fotograma.
@@ -203,6 +212,8 @@ El plan por etapas y su estado están en `README.md`.
   transiciones (desvanecido y stinger con transparencia) y la fuente web para overlays.
 - 0.1.3: iconos dibujados (ya no se desalinean), el punto del stinger en fotogramas, el
   recorte por lienzo y por escena (Alt + arrastrar una esquina) y cajas de hasta 10 lienzos.
+  Sin publicar todavía: Kyo decidió que lleve también la puesta al día con la familia
+  SharkTools, en fases (un pull request cada una), y publicarla cuando estén todas.
 - Mientras se trabaja en la siguiente, la versión lleva `-dev` (por ejemplo
   `0.1.3-dev`); la compilación no deja publicar una versión `-dev`.
 

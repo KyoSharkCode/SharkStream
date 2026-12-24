@@ -64,12 +64,47 @@ fn with_state<R>(action: impl FnOnce(&mut State) -> R) -> R {
     action(state)
 }
 
-/// Starts a new log file at `path`, replacing the one of the previous run.
+/// The log of the previous run, kept beside the current one: after a crash, it
+/// is the one that tells what happened.
+fn previous(path: &Path) -> PathBuf {
+    let name = path.file_stem().unwrap_or_default().to_string_lossy();
+    path.with_file_name(format!("{name}-anterior.txt"))
+}
+
+/// Leaves the web links of a text with their site only: the address of an
+/// overlay carries the private key of its owner, and people share their log.
+fn without_links(text: &str) -> String {
+    let mut clean = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("://") {
+        let (before, after) = rest.split_at(at + 3);
+        clean.push_str(before);
+        let scheme = before[..at].rsplit(|c: char| !c.is_ascii_alphabetic()).next().unwrap_or("");
+        let end = after.find(|c: char| c.is_whitespace() || "'\"<>()`".contains(c)).unwrap_or(after.len());
+        let (link, following) = after.split_at(end);
+        if ["http", "https", "ws", "wss"].iter().any(|web| scheme.eq_ignore_ascii_case(web)) {
+            let site = &link[..link.find(['/', '?', '#']).unwrap_or(link.len())];
+            // A user and a password before the site do not stay either.
+            clean.push_str(site.rsplit('@').next().unwrap_or(site));
+            if site.len() < link.len() {
+                clean.push_str("/…");
+            }
+        } else {
+            clean.push_str(link);
+        }
+        rest = following;
+    }
+    clean.push_str(rest);
+    clean
+}
+
+/// Starts a new log file at `path`, setting aside the one of the previous run.
 /// Without a file (it could not be created), the log stays in memory.
 pub fn start(path: &Path) {
     if let Some(folder) = path.parent() {
         let _ = std::fs::create_dir_all(folder);
     }
+    let _ = std::fs::rename(path, previous(path));
     let file = File::create(path).ok();
     with_state(|state| {
         state.path = file.is_some().then(|| path.to_path_buf());
@@ -77,8 +112,9 @@ pub fn start(path: &Path) {
     });
 }
 
-/// Adds a line to the log.
+/// Adds a line to the log, without the private part of the links in it.
 pub fn write(level: Level, text: &str) {
+    let text = without_links(text);
     with_state(|state| {
         let seconds = state.start.elapsed().as_secs_f64();
         if level == Level::Error {
@@ -140,6 +176,20 @@ mod tests {
     }
 
     #[test]
+    fn links_lose_their_private_part() {
+        assert_eq!(
+            without_links("[web] Error: falla (https://alertas.example/caja/CLAVE?token=abc:12) y sigue"),
+            "[web] Error: falla (https://alertas.example/…) y sigue"
+        );
+        assert_eq!(
+            without_links("wss://yo:clave@sitio.example/x 'HTTPS://otro.example'"),
+            "wss://sitio.example/… 'HTTPS://otro.example'"
+        );
+        assert_eq!(without_links("rtmp://servidor/app y file:///C:/a.png"), "rtmp://servidor/app y file:///C:/a.png");
+        assert_eq!(without_links("sin enlaces: ñandú"), "sin enlaces: ñandú");
+    }
+
+    #[test]
     fn writes_to_file_and_memory() {
         let folder = std::env::temp_dir().join(format!("sharkstream-log-{}", std::process::id()));
         let file = folder.join("registro.txt");
@@ -155,7 +205,12 @@ mod tests {
 
         let saved = std::fs::read_to_string(&file).expect("registro escrito");
         assert!(saved.contains("ERROR fallo"));
-        assert_eq!(path(), Some(file));
+        assert_eq!(path(), Some(file.clone()));
+
+        // The next run keeps this log aside.
+        start(&file);
+        let kept = std::fs::read_to_string(folder.join("registro-anterior.txt")).expect("registro anterior");
+        assert!(kept.contains("ERROR fallo"));
         let _ = std::fs::remove_dir_all(folder);
     }
 }

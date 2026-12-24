@@ -4,6 +4,7 @@
 mod app;
 mod engine;
 mod icons;
+mod instance;
 mod stage;
 mod theme;
 mod widgets;
@@ -19,12 +20,19 @@ use sharkstream::{i18n, log, paths};
 const TEST_ENGINE_ARG: &str = "--probar-motor";
 
 fn main() -> ExitCode {
+    let testing = std::env::args().any(|arg| arg == TEST_ENGINE_ARG);
+    // Before the log, which belongs to the copy already running.
+    let instance = if testing { None } else { instance::single() };
+    if !testing && instance.is_none() {
+        return ExitCode::SUCCESS;
+    }
+
     log::start(&paths::log_file());
     log::info(&format!("SharkStream {}", app::VERSION));
     std::panic::set_hook(Box::new(|panic| log::error(&format!("Fallo interno: {panic}"))));
     i18n::set_language(i18n::system_language());
 
-    if std::env::args().any(|arg| arg == TEST_ENGINE_ARG) {
+    if testing {
         return test_engine();
     }
 
@@ -39,7 +47,13 @@ fn main() -> ExitCode {
             .with_min_inner_size([1280.0, 720.0]),
         ..Default::default()
     };
-    let result = eframe::run_native("SharkStream", options, Box::new(|cc| Ok(Box::new(app::SharkStreamApp::new(cc)))));
+    let create: eframe::AppCreator<'_> = Box::new(|cc| {
+        if let Some(instance) = &instance {
+            instance.listen(cc.egui_ctx.clone());
+        }
+        Ok(Box::new(app::SharkStreamApp::new(cc)))
+    });
+    let result = eframe::run_native("SharkStream", options, create);
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
