@@ -36,12 +36,9 @@ Stream Deck: escenas, directo, grabación, sonido, fuentes e información del di
 
 Importar escenas de un archivo (las exportadas por SharkStream y las de otros programas de
 streaming) y exportarlas; la misma fuente en varias escenas; y 1080p o 2K, por separado,
-para la grabación y para el directo. El directo en 2K queda a prueba: Twitch lo ofrece con
+para la grabación y para el directo; y contorno y brillo propios para las fuentes con fondo
+transparente (avatar, imagen y web). El directo en 2K queda a prueba: Twitch lo ofrece con
 su emisión mejorada, que está por hacer.
-
-## La 0.1.6
-
-Contorno y brillo propios para las fuentes con fondo transparente (avatar, imagen y web).
 
 ## Más adelante
 

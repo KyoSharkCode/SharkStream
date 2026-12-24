@@ -305,8 +305,8 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
   Lleva también la puesta al día con la familia SharkTools: carpeta de datos, aspecto,
   idiomas y actualización.
 - 0.1.4: Twitch desde la aplicación: título, categoría y etiquetas, y la actividad del canal. Y el plugin para Stream Deck.
-- 0.1.5: importar y exportar escenas, la misma fuente en varias escenas y 2K para la grabación y el directo.
-- 0.1.6: contorno y brillo.
+- 0.1.5: importar y exportar escenas, la misma fuente en varias escenas, 2K para la grabación y el
+  directo, y contorno y brillo.
 - Mientras se trabaja en la siguiente, la versión lleva `-dev` (por ejemplo
   `0.1.3-dev`); la compilación no deja publicar una versión `-dev`.
 
