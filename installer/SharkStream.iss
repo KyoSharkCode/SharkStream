@@ -93,8 +93,17 @@ Name: "{autodesktop}\SharkStream"; Filename: "{app}\bin\64bit\SharkStream.exe"; 
 ; El motor lo necesita. Pide permiso de administrador (es de todo el PC) y no reinicia.
 Filename: "{tmp}\vc_redist.x64.exe"; Parameters: "/install /passive /norestart"; StatusMsg: "{cm:InstalandoVC}"; Flags: shellexec waituntilterminated; Verb: "runas"; Check: FaltaVCRedist
 Filename: "{app}\bin\64bit\SharkStream.exe"; Description: "{cm:Abrir}"; Flags: nowait postinstall skipifsilent
+; SharkStream updating itself: it opens again. SharkTools also installs in silence, but
+; does not ask for it.
+Filename: "{app}\bin\64bit\SharkStream.exe"; Flags: nowait runasoriginaluser skipifnotsilent; Check: AskedToOpen
 
 [Code]
+{ Whether SharkStream started this installer to update itself (src/update.rs). }
+function AskedToOpen: Boolean;
+begin
+  Result := ExpandConstant('{param:ABRIR|0}') = '1';
+end;
+
 { Si el Visual C++ Redistributable de 64 bits (2015 o posterior) ya está instalado. }
 function FaltaVCRedist: Boolean;
 var

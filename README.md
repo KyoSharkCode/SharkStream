@@ -58,8 +58,8 @@ me encuentras en directo como KyoSumiVT. ¡Bienvenid@ a la manada! 💙
 ## Privacidad
 
 No recoge datos: no hay publicidad ni telemetría, y no pasa por ningún servidor nuestro. Se
-conecta a Twitch para tu cuenta y tus directos, y a las páginas que añadas como fuente. Tus
-escenas, tus ajustes y tu sesión (cifrada) se guardan en `%APPDATA%\KyoSumiVT\SharkStream`.
+conecta a Twitch para tu cuenta y tus directos, a las páginas que añadas como fuente y a
+GitHub para saber si hay una versión nueva. Tus escenas, tus ajustes y tu sesión (cifrada) se guardan en `%APPDATA%\KyoSumiVT\SharkStream`.
 Todos los detalles, en la [política de privacidad](PRIVACIDAD.md).
 
 ¿Has encontrado un error o tienes una idea? Mira cómo contarlo en

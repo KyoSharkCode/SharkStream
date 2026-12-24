@@ -59,13 +59,23 @@ fn main() -> ExitCode {
             .with_min_inner_size([1280.0, 720.0]),
         ..Default::default()
     };
+    let after_closing = app::AfterClosing::default();
+    let installer = after_closing.clone();
     let create: eframe::AppCreator<'_> = Box::new(|cc| {
         if let Some(instance) = &instance {
             instance.listen(cc.egui_ctx.clone());
         }
-        Ok(Box::new(app::SharkStreamApp::new(cc)))
+        Ok(Box::new(app::SharkStreamApp::new(cc, after_closing)))
     });
     let result = eframe::run_native("SharkStream", options, create);
+    // The window has closed and the engine has stopped: its files can be replaced.
+    if let Some(installer) = installer.take() {
+        log::info("Se instala la versión nueva");
+        if let Err(error) = sharkstream::update::start_installer(&installer) {
+            log::error(&format!("No se pudo abrir el instalador: {error}"));
+            app::open_page(app::WEB);
+        }
+    }
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
