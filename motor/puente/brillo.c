@@ -198,6 +198,11 @@ struct brillo {
 	gs_texrender_t *shapes[REDUCTIONS];
 	gs_texrender_t *blurred[2];
 
+	/* What the pass about to be drawn needs besides (see give_values). */
+	float jump;
+	struct vec2 direction;
+	float falloff;
+
 	/* What is in the textures is of this frame, and of this size. */
 	bool ready;
 	uint32_t width;
@@ -289,12 +294,34 @@ static bool begin(gs_texrender_t *target, uint32_t width, uint32_t height)
 	return true;
 }
 
+/* Everything the shaders may read. All of it before each pass: the engine
+ * forgets the values when a pass ends, and does not draw if one is missing. */
+static void give_values(struct brillo *brillo, gs_texture_t *image)
+{
+	struct vec2 texel;
+	vec2_set(&texel, 1.0f / (float)brillo->width, 1.0f / (float)brillo->height);
+	gs_effect_set_texture(param("image"), image);
+	if (brillo->stroke)
+		gs_effect_set_texture(param("distances"), gs_texrender_get_texture(brillo->distances[brillo->last]));
+	if (brillo->glow)
+		gs_effect_set_texture(param("light"), gs_texrender_get_texture(brillo->blurred[1]));
+	gs_effect_set_vec2(param("texel"), &texel);
+	gs_effect_set_float(param("jump"), brillo->jump);
+	gs_effect_set_float(param("stroke_size"), brillo->stroke_size * (float)brillo->height / REFERENCE_HEIGHT);
+	gs_effect_set_vec4(param("stroke_color"), &brillo->stroke_color);
+	gs_effect_set_vec4(param("glow_color"), &brillo->glow_color);
+	gs_effect_set_float(param("glow_strength"), brillo->glow_strength);
+	gs_effect_set_vec2(param("direction"), &brillo->direction);
+	gs_effect_set_float(param("falloff"), brillo->falloff);
+}
+
 /* Draws `image` into the whole of `target` with one of the shaders. */
-static void pass(const char *shader, gs_texture_t *image, gs_texrender_t *target, uint32_t width, uint32_t height)
+static void pass(struct brillo *brillo, const char *shader, gs_texture_t *image, gs_texrender_t *target,
+		 uint32_t width, uint32_t height)
 {
 	if (!begin(target, width, height))
 		return;
-	gs_effect_set_texture(param("image"), image);
+	give_values(brillo, image);
 	while (gs_effect_loop(effect, shader))
 		gs_draw_sprite(NULL, 0, width, height);
 	gs_texrender_end(target);
@@ -321,11 +348,7 @@ static bool draw_picture(struct brillo *brillo, obs_source_t *target)
 static void find_distances(struct brillo *brillo, gs_texture_t *picture, float size)
 {
 	uint32_t width = brillo->width, height = brillo->height;
-	struct vec2 texel;
-	vec2_set(&texel, 1.0f / (float)width, 1.0f / (float)height);
-	gs_effect_set_vec2(param("texel"), &texel);
-
-	pass("Seed", picture, brillo->distances[0], width, height);
+	pass(brillo, "Seed", picture, brillo->distances[0], width, height);
 	brillo->last = 0;
 	/* The jumps halve each time: together they reach a little further than
 	 * the stroke. One more of a pixel tidies up. */
@@ -334,10 +357,8 @@ static void find_distances(struct brillo *brillo, gs_texture_t *picture, float s
 		jump *= 2;
 	bool again = true;
 	while (jump >= 1) {
-		gs_effect_set_float(param("jump"), (float)jump);
-		gs_effect_set_texture(param("distances"),
-				      gs_texrender_get_texture(brillo->distances[brillo->last]));
-		pass("Jump", picture, brillo->distances[1 - brillo->last], width, height);
+		brillo->jump = (float)jump;
+		pass(brillo, "Jump", picture, brillo->distances[1 - brillo->last], width, height);
 		brillo->last = 1 - brillo->last;
 		if (jump == 1 && again)
 			again = false;
@@ -354,16 +375,13 @@ static uint32_t half(uint32_t side)
 static void make_light(struct brillo *brillo, gs_texture_t *picture, float size)
 {
 	uint32_t width = half(brillo->width), height = half(brillo->height);
-	if (brillo->stroke)
-		gs_effect_set_texture(param("distances"),
-				      gs_texrender_get_texture(brillo->distances[brillo->last]));
-	pass(brillo->stroke ? "ShapeWithStroke" : "Shape", picture, brillo->shapes[0], width, height);
+	pass(brillo, brillo->stroke ? "ShapeWithStroke" : "Shape", picture, brillo->shapes[0], width, height);
 	int used = 0;
 	size /= 2.0f;
 	while (size > BLUR_REACH && used + 1 < REDUCTIONS) {
 		width = half(width);
 		height = half(height);
-		pass("Reduce", gs_texrender_get_texture(brillo->shapes[used]), brillo->shapes[used + 1], width,
+		pass(brillo, "Reduce", gs_texrender_get_texture(brillo->shapes[used]), brillo->shapes[used + 1], width,
 		     height);
 		used++;
 		size /= 2.0f;
@@ -373,14 +391,11 @@ static void make_light(struct brillo *brillo, gs_texture_t *picture, float size)
 
 	/* The size is where the light is gone: about two and a half deviations. */
 	float deviation = fmaxf(size / 2.5f, 0.3f);
-	gs_effect_set_float(param("falloff"), 1.0f / (2.0f * deviation * deviation));
-	struct vec2 direction;
-	vec2_set(&direction, 1.0f / (float)width, 0.0f);
-	gs_effect_set_vec2(param("direction"), &direction);
-	pass("Blur", gs_texrender_get_texture(brillo->shapes[used]), brillo->blurred[0], width, height);
-	vec2_set(&direction, 0.0f, 1.0f / (float)height);
-	gs_effect_set_vec2(param("direction"), &direction);
-	pass("Blur", gs_texrender_get_texture(brillo->blurred[0]), brillo->blurred[1], width, height);
+	brillo->falloff = 1.0f / (2.0f * deviation * deviation);
+	vec2_set(&brillo->direction, 1.0f / (float)width, 0.0f);
+	pass(brillo, "Blur", gs_texrender_get_texture(brillo->shapes[used]), brillo->blurred[0], width, height);
+	vec2_set(&brillo->direction, 0.0f, 1.0f / (float)height);
+	pass(brillo, "Blur", gs_texrender_get_texture(brillo->blurred[0]), brillo->blurred[1], width, height);
 }
 
 static void brillo_render(void *data, gs_effect_t *unused)
@@ -396,8 +411,6 @@ static void brillo_render(void *data, gs_effect_t *unused)
 	}
 
 	float scale = (float)height / REFERENCE_HEIGHT;
-	float stroke_size = brillo->stroke_size * scale;
-
 	if (!brillo->ready || brillo->width != width || brillo->height != height) {
 		brillo->ready = false;
 		brillo->width = width;
@@ -411,9 +424,8 @@ static void brillo_render(void *data, gs_effect_t *unused)
 		gs_enable_framebuffer_srgb(false);
 		gs_blend_state_push();
 		gs_enable_blending(false);
-		gs_effect_set_float(param("stroke_size"), stroke_size);
 		if (brillo->stroke)
-			find_distances(brillo, picture, stroke_size);
+			find_distances(brillo, picture, brillo->stroke_size * scale);
 		if (brillo->glow)
 			make_light(brillo, picture, brillo->glow_size * scale);
 		gs_blend_state_pop();
@@ -426,18 +438,7 @@ static void brillo_render(void *data, gs_effect_t *unused)
 	gs_blend_state_push();
 	gs_blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
 
-	gs_effect_set_texture(param("image"), gs_texrender_get_texture(brillo->picture));
-	if (brillo->stroke) {
-		gs_effect_set_texture(param("distances"),
-				      gs_texrender_get_texture(brillo->distances[brillo->last]));
-		gs_effect_set_float(param("stroke_size"), stroke_size);
-		gs_effect_set_vec4(param("stroke_color"), &brillo->stroke_color);
-	}
-	if (brillo->glow) {
-		gs_effect_set_texture(param("light"), gs_texrender_get_texture(brillo->blurred[1]));
-		gs_effect_set_float(param("glow_strength"), brillo->glow_strength);
-		gs_effect_set_vec4(param("glow_color"), &brillo->glow_color);
-	}
+	give_values(brillo, gs_texrender_get_texture(brillo->picture));
 	const char *shader = !brillo->glow ? "Stroke" : brillo->stroke ? "Both" : "Glow";
 	while (gs_effect_loop(effect, shader))
 		gs_draw_sprite(NULL, 0, width, height);
