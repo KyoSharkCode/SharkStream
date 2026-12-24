@@ -221,6 +221,8 @@ fn save_tokens(tokens: &Tokens) {
 fn forget(tokens: &Mutex<Option<Tokens>>) {
     *lock(tokens) = None;
     let _ = std::fs::remove_file(tokens_file());
+    // And the one left in the folder of the versions before 0.1.3.
+    let _ = std::fs::remove_file(paths::old_data_dir().join("twitch.dat"));
 }
 
 // ---- Network ----

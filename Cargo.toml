@@ -4,6 +4,7 @@ version = "0.1.3-dev"
 edition = "2021"
 description = "Transmitir en directo y grabar, con el motor libobs y una interfaz propia"
 license = "GPL-3.0-only"
+publish = false
 build = "build.rs"
 
 [lib]
