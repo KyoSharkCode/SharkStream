@@ -8,12 +8,14 @@
 //! moves it, snapping to the edges and the centre of the canvas; dragging a
 //! corner resizes it keeping its shape, and with Alt held, crops it instead
 //! (what is left keeps its size on the canvas). A locked source can be chosen
-//! but not moved.
+//! but not moved. A folded group is one thing: it is chosen, moved and resized
+//! whole; a double click unfolds it and chooses the source under the pointer.
 
 use eframe::egui::{self, pos2, CursorIcon, Pos2, Rect, Ui};
 
 use sharkstream::scenes::{Canvas, Crop, Placement, Transform};
 
+use super::scenes_panel::PanelState;
 use super::SharkStreamApp;
 use crate::engine;
 use crate::stage::Stage;
@@ -29,10 +31,18 @@ const SMALLEST: f32 = 24.0;
 /// A rectangle in pixels of a canvas: `[left, top, right, bottom]`.
 pub type CanvasRect = [f32; 4];
 
-/// A source being dragged.
+/// What is chosen or dragged with the mouse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Piece {
+    Layer(usize),
+    Group(u32),
+}
+
+/// A source or a group being dragged.
 pub struct Drag {
     canvas: Canvas,
-    index: usize,
+    /// The layers that go with it and their pictures when the drag began.
+    layers: Vec<(usize, CanvasRect)>,
     /// `None`: moving it; else the corner (0 top left, 1 top right, 2 bottom
     /// left, 3 bottom right).
     corner: Option<usize>,
@@ -196,6 +206,64 @@ fn moved(start: CanvasRect, dx: f32, dy: f32, canvas: Canvas, reach: f32) -> Can
     picture
 }
 
+/// The rectangle around `pictures`, if there are any.
+fn around(pictures: impl Iterator<Item = CanvasRect>) -> Option<CanvasRect> {
+    pictures.reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])
+}
+
+/// Where `picture` goes when the rectangle `from`, which has it inside, becomes `to`.
+fn carried(picture: CanvasRect, from: CanvasRect, to: CanvasRect) -> CanvasRect {
+    let along = |value: f32, side: usize| {
+        let (low, high) = (from[side], from[side + 2]);
+        let scale = if high > low { (to[side + 2] - to[side]) / (high - low) } else { 1.0 };
+        to[side] + (value - low) * scale
+    };
+    [along(picture[0], 0), along(picture[1], 1), along(picture[2], 0), along(picture[3], 1)]
+}
+
+/// The pictures on `canvas` of the layers of a piece that are seen there.
+fn pictures(stage: &Stage, engine: &engine::Engine, piece: Piece, canvas: Canvas) -> Vec<(usize, CanvasRect)> {
+    let layers = match piece {
+        Piece::Layer(index) => index..index + 1,
+        Piece::Group(id) => stage.scene().members(id),
+    };
+    let seen = layers.filter(|&index| stage.shown(index, canvas));
+    seen.map(|index| {
+        let layer = &stage.layers()[index];
+        let size = stage.source_size(engine, index, canvas);
+        (index, picture(layer.placement(canvas), layer.transform(canvas), canvas, size))
+    })
+    .collect()
+}
+
+fn movable(stage: &Stage, piece: Piece) -> bool {
+    match piece {
+        Piece::Layer(index) => !stage.locked(index),
+        Piece::Group(id) => stage.scene().group(id).is_some_and(|group| !group.locked),
+    }
+}
+
+/// Puts a group in the middle of `canvas`.
+pub(super) fn centre_group(stage: &mut Stage, engine: &engine::Engine, id: u32, canvas: Canvas) {
+    let layers = pictures(stage, engine, Piece::Group(id), canvas);
+    let Some(start) = around(layers.iter().map(|(_, picture)| *picture)) else { return };
+    let (width, height) = canvas_size(canvas);
+    let shift = [(width - start[0] - start[2]) / 2.0, (height - start[1] - start[3]) / 2.0];
+    move_group(stage, engine, id, canvas, shift);
+}
+
+/// Moves a group by `shift`, in pixels of `canvas`.
+pub(super) fn move_group(stage: &mut Stage, engine: &engine::Engine, id: u32, canvas: Canvas, shift: [f32; 2]) {
+    if !movable(stage, Piece::Group(id)) {
+        return;
+    }
+    for (index, picture) in pictures(stage, engine, Piece::Group(id), canvas) {
+        let [left, top, right, bottom] = picture;
+        let moved = [left + shift[0], top + shift[1], right + shift[0], bottom + shift[1]];
+        stage.place(engine, index, canvas, placement_of(moved, canvas));
+    }
+}
+
 impl SharkStreamApp {
     /// The mouse over the preview of `canvas`, shown at `rect`.
     pub(super) fn edit_canvas(&mut self, ui: &mut Ui, canvas: Canvas, rect: Rect) {
@@ -217,48 +285,67 @@ impl SharkStreamApp {
         let down = ui.input(|input| input.pointer.primary_down());
         let alt = ui.input(|input| input.modifiers.alt);
 
-        let picture_of = |stage: &Stage, index: usize| {
-            let layer = &stage.layers()[index];
-            picture(layer.placement(canvas), layer.transform(canvas), canvas, stage.source_size(engine, index))
+        let box_of = |stage: &Stage, piece: Piece| {
+            around(pictures(stage, engine, piece, canvas).into_iter().map(|(_, picture)| picture))
         };
-        let selected = self.panel.selected.filter(|&index| index < stage.layers().len());
-        let chosen_here = selected.filter(|&index| stage.layers()[index].visible(canvas));
+        // The layer in front under a point (the list goes from front to back).
+        let layer_at = |stage: &Stage, point: Pos2| {
+            (0..stage.layers().len())
+                .find(|&index| box_of(stage, Piece::Layer(index)).is_some_and(|picture| contains(picture, point)))
+        };
+        // What a click there chooses: the layer, or its group if it is folded.
+        let piece_at = |stage: &Stage, point: Pos2| {
+            let index = layer_at(stage, point)?;
+            let folded = stage.scene().group_of(index).filter(|group| !group.open);
+            Some(folded.map_or(Piece::Layer(index), |group| Piece::Group(group.id)))
+        };
+        let chosen = match (self.panel.group, self.panel.selected) {
+            (Some(id), _) => Some(Piece::Group(id)),
+            (None, selected) => selected.filter(|&index| index < stage.layers().len()).map(Piece::Layer),
+        };
 
         // Choosing (and starting to drag) on press.
         if pressed {
             if let Some(point) = pointer {
-                let corner = chosen_here.filter(|&index| !stage.layers()[index].locked).and_then(|index| {
-                    corner_at(picture_of(stage, index), point, CORNER_REACH * pixel).map(|corner| (index, corner))
-                });
-                if let Some((index, corner)) = corner {
-                    let cropping = stage
-                        .source_size(engine, index)
-                        .filter(|_| alt)
-                        .map(|size| (stage.layers()[index].transform(canvas), size));
-                    self.drag = Some(Drag {
-                        canvas,
-                        index,
-                        corner: Some(corner),
-                        from: point,
-                        start: picture_of(stage, index),
-                        cropping,
-                    });
+                let free = chosen.filter(|&piece| movable(stage, piece));
+                let grabbed = free
+                    .and_then(|piece| box_of(stage, piece).map(|picture| (piece, picture)))
+                    .and_then(|(piece, start)| Some((piece, start, corner_at(start, point, CORNER_REACH * pixel)?)));
+                if let Some((piece, start, corner)) = grabbed {
+                    let cropping = match piece {
+                        Piece::Layer(index) if alt => stage
+                            .source_size(engine, index, canvas)
+                            .map(|size| (stage.layers()[index].transform(canvas), size)),
+                        _ => None,
+                    };
+                    let layers = pictures(stage, engine, piece, canvas);
+                    self.drag = Some(Drag { canvas, layers, corner: Some(corner), from: point, start, cropping });
                 } else {
-                    // The one in front under the pointer (the list goes from front to back).
-                    let hit = (0..stage.layers().len()).find(|&index| {
-                        stage.layers()[index].visible(canvas) && contains(picture_of(stage, index), point)
-                    });
-                    self.panel.select(hit);
+                    // A chosen group stays chosen when it is pressed, folded or not.
+                    let inside = |piece: Piece| {
+                        let layers = pictures(stage, engine, piece, canvas);
+                        layers.iter().any(|(_, picture)| contains(*picture, point))
+                    };
+                    let group = chosen.filter(|&piece| matches!(piece, Piece::Group(_)) && inside(piece));
+                    let hit = group.or_else(|| piece_at(stage, point));
+                    self.panel.choose(hit);
                     self.panel.placing = canvas;
-                    self.drag = hit.filter(|&index| !stage.layers()[index].locked).map(|index| Drag {
-                        canvas,
-                        index,
-                        corner: None,
-                        from: point,
-                        start: picture_of(stage, index),
-                        cropping: None,
+                    self.drag = hit.filter(|&piece| movable(stage, piece)).and_then(|piece| {
+                        let layers = pictures(stage, engine, piece, canvas);
+                        let start = around(layers.iter().map(|(_, picture)| *picture))?;
+                        Some(Drag { canvas, layers, corner: None, from: point, start, cropping: None })
                     });
                 }
+            }
+        }
+
+        // A double click goes into a group.
+        if response.double_clicked() {
+            let inside = pointer.and_then(|point| layer_at(stage, point));
+            if let Some((index, id)) = inside.and_then(|index| Some((index, stage.scene().group_of(index)?.id))) {
+                stage.open_group(id, true);
+                self.panel.select(Some(index));
+                stage.save();
             }
         }
 
@@ -266,9 +353,8 @@ impl SharkStreamApp {
         let mut menu = None;
         if response.secondary_clicked() {
             if let Some(point) = pointer {
-                let hit = (0..stage.layers().len())
-                    .find(|&index| stage.layers()[index].visible(canvas) && contains(picture_of(stage, index), point));
-                self.panel.select(hit);
+                let hit = piece_at(stage, point);
+                self.panel.choose(hit);
                 self.panel.placing = canvas;
                 let at = ui.input(|input| input.pointer.interact_pos());
                 menu = hit.zip(at);
@@ -278,12 +364,16 @@ impl SharkStreamApp {
         // Dragging.
         if let (Some(drag), Some(point)) = (&self.drag, pointer) {
             if drag.canvas == canvas && down {
+                let count = stage.layers().len();
+                let still = drag.layers.iter().filter(|(index, _)| *index < count);
                 match (drag.corner, drag.cropping) {
                     (Some(corner), Some((transform, size))) => {
                         let crop = crop_dragged(drag.start, transform, size, corner, point);
                         let new = recropped(drag.start, transform, size, crop);
                         let transform = Transform { crop, ..transform };
-                        stage.arrange(engine, drag.index, canvas, placement_of(new, canvas), transform);
+                        for (index, _) in still {
+                            stage.arrange(engine, *index, canvas, placement_of(new, canvas), transform);
+                        }
                     }
                     (corner, _) => {
                         let new = match corner {
@@ -296,7 +386,10 @@ impl SharkStreamApp {
                                 SNAP_REACH * pixel,
                             ),
                         };
-                        stage.place(engine, drag.index, canvas, placement_of(new, canvas));
+                        for (index, picture) in still {
+                            let picture = carried(*picture, drag.start, new);
+                            stage.place(engine, *index, canvas, placement_of(picture, canvas));
+                        }
                     }
                 }
             }
@@ -306,34 +399,51 @@ impl SharkStreamApp {
             stage.save();
         }
 
+        // What is chosen now, and its box.
+        let chosen = match (self.panel.group, self.panel.selected) {
+            (Some(id), _) => Some(Piece::Group(id)),
+            (None, selected) => selected.filter(|&index| index < stage.layers().len()).map(Piece::Layer),
+        };
+        let chosen = chosen.and_then(|piece| Some((box_of(stage, piece)?, movable(stage, piece))));
+
         // The pointer says what a drag would do.
         if response.hovered() {
             let icon = match (&self.drag, pointer) {
                 (Some(drag), _) if drag.cropping.is_some() => CursorIcon::Crosshair,
                 (Some(drag), _) if drag.corner.is_some() => corner_icon(drag.corner.unwrap_or(0)),
                 (Some(_), _) => CursorIcon::Grabbing,
-                (None, Some(point)) => {
-                    let over_chosen = chosen_here.filter(|&index| !stage.layers()[index].locked);
-                    match over_chosen.map(|index| (picture_of(stage, index), index)) {
-                        Some((picture, _)) => match corner_at(picture, point, CORNER_REACH * pixel) {
-                            Some(_) if alt => CursorIcon::Crosshair,
-                            Some(corner) => corner_icon(corner),
-                            None if contains(picture, point) => CursorIcon::Grab,
-                            None => CursorIcon::Default,
-                        },
+                (None, Some(point)) => match chosen {
+                    Some((picture, true)) => match corner_at(picture, point, CORNER_REACH * pixel) {
+                        Some(_) if alt && self.panel.selected.is_some() => CursorIcon::Crosshair,
+                        Some(corner) => corner_icon(corner),
+                        None if contains(picture, point) => CursorIcon::Grab,
                         None => CursorIcon::Default,
-                    }
-                }
+                    },
+                    _ => CursorIcon::Default,
+                },
                 (None, None) => CursorIcon::Default,
             };
             ui.ctx().set_cursor_icon(icon);
         }
 
         // The box of the chosen source, painted over the preview.
-        let chosen = chosen_here.map(|index| (picture_of(stage, index), !stage.layers()[index].locked));
         paint_box(ui, rect, canvas, chosen);
-        if let Some((index, at)) = menu {
-            self.open_source_menu(ui.ctx(), at, super::menus::Target { index, canvas });
+        match menu {
+            Some((Piece::Layer(index), at)) => {
+                self.open_source_menu(ui.ctx(), at, super::menus::Target { index, canvas });
+            }
+            Some((Piece::Group(id), at)) => self.open_group_menu(ui.ctx(), at, id, canvas),
+            None => {}
+        }
+    }
+}
+
+impl PanelState {
+    fn choose(&mut self, piece: Option<Piece>) {
+        match piece {
+            Some(Piece::Group(id)) => self.select_group(Some(id)),
+            Some(Piece::Layer(index)) => self.select(Some(index)),
+            None => self.select(None),
         }
     }
 }
@@ -471,6 +581,18 @@ mod tests {
         // Far from any guide: it goes where it is taken.
         let free = moved(start, 400.0, 300.0, Canvas::Horizontal, 8.0);
         assert_eq!(free, [500.0, 400.0, 700.0, 500.0]);
+    }
+
+    #[test]
+    fn a_group_is_carried_whole() {
+        let pictures = [[100.0, 100.0, 300.0, 200.0], [400.0, 300.0, 500.0, 500.0]];
+        let from = around(pictures.into_iter()).unwrap();
+        assert_eq!(from, [100.0, 100.0, 500.0, 500.0]);
+        assert_eq!(around(std::iter::empty()), None);
+        // Moved, each one keeps its size; at half size, they get closer too.
+        assert_eq!(carried(pictures[1], from, [110.0, 90.0, 510.0, 490.0]), [410.0, 290.0, 510.0, 490.0]);
+        assert_eq!(carried(pictures[1], from, [100.0, 100.0, 300.0, 300.0]), [250.0, 200.0, 300.0, 300.0]);
+        assert_eq!(carried(from, from, [0.0, 0.0, 50.0, 100.0]), [0.0, 0.0, 50.0, 100.0]);
     }
 
     #[test]

@@ -25,6 +25,7 @@
 mod about;
 mod activity_panel;
 mod canvas_edit;
+mod group_panel;
 mod import_export;
 mod live;
 mod menus;
@@ -34,6 +35,7 @@ mod scenes_panel;
 mod settings_page;
 mod stream_info;
 mod updates;
+mod web_panel;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};

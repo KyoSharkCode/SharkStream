@@ -4,6 +4,7 @@
 //! the engine live in the executable.
 
 pub mod control;
+pub mod groups;
 pub mod i18n;
 pub mod import;
 pub mod log;

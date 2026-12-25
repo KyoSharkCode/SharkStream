@@ -115,6 +115,19 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
   una sola fuente del motor (`ss_source_share`, una referencia por escena). En el archivo, cada una
   repite el nombre y los ajustes; `Collection::fixed` las iguala al leer, y `Stage` cambia todas a la
   vez (`for_each_sharing`). El sitio, el recorte y H/V son de cada capa.
+- Enlace propio del vertical (`Layer::vertical`): los ajustes de una segunda fuente del motor, que el
+  lienzo vertical muestra en lugar de la principal (`BuiltSource::vertical`). Solo lo usan las fuentes
+  web. Se crea y se quita con `Stage::set_vertical_link`; una nueva llena el lienzo. Las que comparten
+  la fuente comparten las dos. Su sonido se desvía (`reroute_audio`) y no se oye, para que las alertas
+  no suenen dos veces, salvo que se encienda «Que suene también». Los ajustes de una fuente se cambian
+  diciendo el lienzo (`set_text(…, canvas, …)`): sin enlace propio, los dos son la misma.
+- Grupos (`src/groups.rs`, `src/stage/groups.rs`, `src/app/group_panel.rs`): `Layer::group` es el
+  número de un `Group` de su escena. No existen en el motor: cada fuente sigue siendo una capa normal,
+  y el grupo solo decide el orden (sus capas van siempre seguidas, `Scene::fix_groups`), si se ven
+  (`Stage::shown`) y si se mueven (`Stage::locked`). Para saber si una capa se ve o está bloqueada se
+  usan esas dos, no los campos de `Layer`. Plegado, el ratón lo trata como una sola pieza; con doble
+  clic se despliega y se elige la fuente. Compartir una fuente de un grupo comparte el grupo entero.
+  Para el Stream Deck, un grupo es una fuente más, por su nombre.
 - Importar y exportar (`src/import.rs`, `src/app/import_export.rs`): lee las escenas exportadas por
   SharkStream (`format: sharkstream-escenas`) y el JSON de escenas de OBS, que se programó leyendo
   `obs-scene.c`. Siempre añade, nunca sustituye. Lo que no puede venir va en `left_out` y lo que hay
@@ -199,7 +212,7 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
   (`winresource`, en `build.rs`) y en la ventana.
 - `SharkStream.exe --probar-motor` arranca el motor sin ventana, monta una escena con una
   fuente de cada tipo (sin guardar nada), comparte una entre dos escenas, exporta e importa,
-  prueba el contorno y el brillo mirando los colores de la vista previa (la imagen queda en la
+  comprueba dos páginas web en un grupo y el enlace propio del vertical, prueba el contorno y el brillo mirando los colores de la vista previa (la imagen queda en la
   descarga `SharkStream-prueba-del-motor`), prepara un desvanecido, graba tres segundos de cada lienzo (también en 2K y reducido a 1080p) y falla si el archivo no
   queda escrito o si el registro tiene algún error; lo ejecuta el
   flujo de GitHub (allí no hay GPU: graba con x264). Aquí (Linux) solo se puede comprobar
@@ -209,7 +222,8 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
 - La ventana está en `src/app/`: `mod.rs` (la distribución, las vistas previas, la
   grabación y las barras), `live.rs` (directo y cuenta), `stream_info.rs` (título, categoría y
   etiquetas), `activity_panel.rs` (la actividad), `remote.rs` (el Stream Deck), `mixer.rs` (mezclador),
-  `scenes_panel.rs` (escenas y fuentes a la izquierda, la fuente elegida a la derecha),
+  `scenes_panel.rs` (escenas y fuentes a la izquierda, la fuente elegida a la derecha), con
+  `web_panel.rs` (los enlaces de una fuente web) y `group_panel.rs` (los grupos),
   `import_export.rs` (traer y guardar escenas),
   `settings_page.rs` (Ajustes), `updates.rs` (el aviso de versión nueva) y `about.rs` («Acerca de», al final de los Ajustes; sin
   Ko-fi, que en la familia solo va en SharkTools y en las webs). Lo que sigue pasando con la ventana minimizada (el directo,
@@ -307,6 +321,7 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
 - 0.1.4: Twitch desde la aplicación: título, categoría y etiquetas, y la actividad del canal. Y el plugin para Stream Deck.
 - 0.1.5: importar y exportar escenas, la misma fuente en varias escenas, 2K para la grabación y el
   directo, y contorno y brillo.
+- 0.1.6: un enlace para cada lienzo en la misma fuente web y grupos de fuentes.
 - Mientras se trabaja en la siguiente, la versión lleva `-dev` (por ejemplo
   `0.1.3-dev`); la compilación no deja publicar una versión `-dev`.
 

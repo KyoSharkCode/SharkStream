@@ -211,15 +211,19 @@ impl SharkStreamApp {
 
     fn toggle_source(&mut self, name: &str, canvas: Canvases, on: Option<bool>) -> Result<(), String> {
         let (Some(stage), Ok(engine)) = (&mut self.stage, &self.engine) else { return self.no_engine() };
-        let Some(index) = stage.layers().iter().position(|layer| layer.name == name) else {
-            return Err(trf(
-                "La fuente «{}» no está en esta escena.",
-                "The source “{}” is not in this scene.",
-                &[name],
-            ));
+        let index = stage.layers().iter().position(|layer| layer.name == name);
+        let group = stage.scene().groups.iter().find(|group| group.name == name).map(|group| group.id);
+        let now = match (index, group) {
+            (Some(index), _) => Canvas::BOTH.map(|canvas| stage.layers()[index].visible(canvas)),
+            (None, Some(id)) => Canvas::BOTH.map(|canvas| stage.scene().group(id).is_some_and(|g| g.visible(canvas))),
+            (None, None) => {
+                return Err(trf(
+                    "La fuente «{}» no está en esta escena.",
+                    "The source “{}” is not in this scene.",
+                    &[name],
+                ))
+            }
         };
-        let layer = &stage.layers()[index];
-        let now = Canvas::BOTH.map(|canvas| layer.visible(canvas));
         let key = (stage.scenes()[stage.current()].name.clone(), name.to_string());
         let next = next_places(now, canvas, on, self.remote.hidden.get(&key).copied());
         if next == [false, false] && now != next {
@@ -227,7 +231,11 @@ impl SharkStreamApp {
         }
         for (slot, canvas) in Canvas::BOTH.into_iter().enumerate() {
             if now[slot] != next[slot] {
-                stage.set_visible(engine, index, canvas, next[slot]);
+                match (index, group) {
+                    (Some(index), _) => stage.set_visible(engine, index, canvas, next[slot]),
+                    (None, Some(id)) => stage.set_group_visible(engine, id, canvas, next[slot]),
+                    (None, None) => {}
+                }
             }
         }
         stage.save();
@@ -320,14 +328,18 @@ impl SharkStreamApp {
             state.scenes = scenes
                 .map(|scene| control::Scene {
                     name: scene.name.clone(),
+                    // A group is shown and hidden like one more source.
                     sources: scene
-                        .layers
+                        .groups
                         .iter()
-                        .map(|layer| control::Source {
-                            name: layer.name.clone(),
-                            h: layer.visible(Canvas::Horizontal),
-                            v: layer.visible(Canvas::Vertical),
-                        })
+                        .map(|group| (&group.name, Canvas::BOTH.map(|canvas| group.visible(canvas))))
+                        .chain(
+                            scene
+                                .layers
+                                .iter()
+                                .map(|layer| (&layer.name, Canvas::BOTH.map(|canvas| layer.visible(canvas)))),
+                        )
+                        .map(|(name, [h, v])| control::Source { name: name.clone(), h, v })
                         .collect(),
                 })
                 .collect();

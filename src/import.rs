@@ -123,7 +123,9 @@ fn read_own(file: &Value) -> Result<Imported, ImportError> {
                 }
             }
         }
-        imported.scenes.push(Scene { name, layers });
+        let groups = scene["groups"].as_array().into_iter().flatten();
+        let groups = groups.filter_map(|group| serde_json::from_value(group.clone()).ok()).collect();
+        imported.scenes.push(Scene { name, layers, groups });
     }
     imported.scenes = Collection { scenes: imported.scenes, current: 0 }.fixed().scenes;
     Ok(imported)
@@ -257,7 +259,7 @@ impl<'a> Reader<'a> {
             layers.reverse();
             let name = scene["name"].as_str().unwrap_or_default().trim();
             let name = if name.is_empty() { tr("Escena", "Scene") } else { name };
-            self.imported.scenes.push(Scene { name: name.to_string(), layers });
+            self.imported.scenes.push(Scene::new(name.to_string(), layers));
         }
         self.forget_lone_numbers();
         self.imported
@@ -675,9 +677,13 @@ mod tests {
         let mut collection = Collection::first("m");
         let mut page = Layer::new(Kind::Browser, "Alertas".into());
         page.settings["url"] = json!("https://overlay.example/clave-privada");
+        page.vertical = Some(json!({ "url": "https://overlay.example/otra-clave-privada" }));
         page.shared = 1;
         collection.scenes[0].layers.push(page.clone());
-        collection.scenes.push(Scene { name: "Otra".into(), layers: vec![page] });
+        let mut other = Scene::new("Otra".into(), vec![page]);
+        other.layers[0].group = 1;
+        other.groups = vec![crate::groups::Group::new(1, "Widgets".into())];
+        collection.scenes.push(other);
         assert_eq!(read(&collection.export(true)).unwrap().scenes, collection.scenes);
         let shared = collection.export(false);
         assert!(!shared.contains("clave-privada"));

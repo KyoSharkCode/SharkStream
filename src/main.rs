@@ -128,6 +128,9 @@ fn test_engine() -> ExitCode {
     if let Err(problem) = test_effects(&engine, &mut stage) {
         log::error(&format!("PRUEBA DEL MOTOR: el contorno y el brillo fallaron ({problem})"));
     }
+    if let Err(problem) = test_links(&engine, &mut stage) {
+        log::error(&format!("PRUEBA DEL MOTOR: los enlaces fallaron ({problem})"));
+    }
     engine.start_sound("", "");
     log::info(&format!(
         "PRUEBA DEL MOTOR: {} salidas de sonido, {} micrófonos",
@@ -185,13 +188,11 @@ fn test_shared_sources(engine: &engine::Engine, stage: &mut stage::Stage) {
 /// The icon of the application with a green stroke and a red glow, looked at in
 /// the preview. The picture is left in the data folder. Ends in the first scene.
 fn test_effects(engine: &engine::Engine, stage: &mut stage::Stage) -> Result<(), String> {
-    use std::time::{Duration, Instant};
-
     let file = paths::data_dir().join("prueba-de-imagen.png");
     std::fs::write(&file, include_bytes!("../assets/icons/sharkstream.png")).map_err(|error| error.to_string())?;
     stage.add_scene(engine);
     stage.add_layer(engine, Kind::Image)?;
-    stage.set_text(engine, 0, "file", &file.to_string_lossy());
+    stage.set_text(engine, 0, Canvas::Horizontal, "file", &file.to_string_lossy());
     stage.arrange(engine, 0, Canvas::Horizontal, Placement::FULL, Transform::default());
     let effects = Effects {
         stroke: true,
@@ -206,33 +207,14 @@ fn test_effects(engine: &engine::Engine, stage: &mut stage::Stage) -> Result<(),
 
     // The icon has a margin of about 8 of its 256 pixels: on a canvas 540 high it
     // starts at x = 210, the stroke is around 222 and further out there is glow.
-    let (width, height) = (960, 540);
-    let mut pixels = vec![0; (width * height * 4) as usize];
-    let mut seen = 0;
-    let started = Instant::now();
-    let result = loop {
-        engine.preview_request(Canvas::Horizontal, width, height);
-        if engine.preview_frame(Canvas::Horizontal, &mut seen, &mut pixels) == Some((width, height)) {
-            let at = |x: u32| {
-                let start = ((height / 2 * width + x) * 4) as usize;
-                [pixels[start], pixels[start + 1], pixels[start + 2]]
-            };
-            let (stroke, glow, outside) = (at(222), at(213), at(100));
-            let green = stroke[1] > 200 && stroke[0] < 80 && stroke[2] < 80;
-            let red = glow[0] > 60 && glow[1] < 60 && glow[2] < 60;
-            if green && red && outside == [0, 0, 0] {
-                break Ok(());
-            }
-            if started.elapsed() > Duration::from_secs(8) {
-                break Err(format!("contorno {stroke:?}, brillo {glow:?}, fuera {outside:?}"));
-            }
-        } else if started.elapsed() > Duration::from_secs(12) {
-            break Err("la vista previa no llegó".into());
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    engine.preview_request(Canvas::Horizontal, 0, 0);
-    let _ = std::fs::write(paths::data_dir().join("prueba-de-imagen.bmp"), bitmap(width, height, &pixels));
+    let (result, picture) = wait_for_picture(engine, Canvas::Horizontal, (960, 540), |at| {
+        let (stroke, glow, outside) = (at(222, 270), at(213, 270), at(100, 270));
+        let green = stroke[1] > 200 && stroke[0] < 80 && stroke[2] < 80;
+        let red = glow[0] > 60 && glow[1] < 60 && glow[2] < 60;
+        let good = green && red && outside == [0, 0, 0];
+        good.then_some(()).ok_or_else(|| format!("contorno {stroke:?}, brillo {glow:?}, fuera {outside:?}"))
+    });
+    let _ = std::fs::write(paths::data_dir().join("prueba-de-imagen.bmp"), bitmap(960, 540, &picture));
     // Off again: the filter goes away.
     stage.set_effects(engine, 0, Effects::default());
     stage.select_scene(engine, 0);
@@ -240,6 +222,89 @@ fn test_effects(engine: &engine::Engine, stage: &mut stage::Stage) -> Result<(),
         log::info("PRUEBA DEL MOTOR: contorno y brillo correctos");
     }
     result
+}
+
+/// Looks at the preview of `canvas` until `check` likes it, given how to read the
+/// colour of a point; or for a while. Returns what it said last, and the picture.
+fn wait_for_picture(
+    engine: &engine::Engine,
+    canvas: Canvas,
+    (width, height): (u32, u32),
+    check: impl Fn(&dyn Fn(u32, u32) -> [u8; 3]) -> Result<(), String>,
+) -> (Result<(), String>, Vec<u8>) {
+    use std::time::{Duration, Instant};
+
+    let mut pixels = vec![0; (width * height * 4) as usize];
+    let mut seen = 0;
+    let mut result = Err("la vista previa no llegó".to_string());
+    let started = Instant::now();
+    while result.is_err() && started.elapsed() < Duration::from_secs(12) {
+        engine.preview_request(canvas, width, height);
+        if engine.preview_frame(canvas, &mut seen, &mut pixels) == Some((width, height)) {
+            result = check(&|x, y| {
+                let start = ((y * width + x) * 4) as usize;
+                [pixels[start], pixels[start + 1], pixels[start + 2]]
+            });
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    engine.preview_request(canvas, 0, 0);
+    (result, pixels)
+}
+
+/// A group with two pages, one of them with another for the vertical canvas,
+/// looked at in both previews. Ends in the first scene.
+fn test_links(engine: &engine::Engine, stage: &mut stage::Stage) -> Result<(), String> {
+    let page = |name: &str, color: &str| {
+        let file = paths::data_dir().join(format!("prueba-{name}.html"));
+        let content = format!("<div style='position:fixed;inset:0;background:{color}'></div>");
+        std::fs::write(&file, content).map_err(|error| error.to_string())?;
+        Ok::<_, String>(format!("file:///{}", file.to_string_lossy().replace('\\', "/")))
+    };
+    let (red, green, blue) = (page("roja", "#f00")?, page("verde", "#0f0")?, page("azul", "#00f")?);
+    let is = |color: [u8; 3], wanted: usize| (0..3).all(|part| (color[part] > 200) == (part == wanted));
+    let look = |canvas, size, what: &str, points: &[(u32, u32, Option<usize>)]| {
+        let (result, _) = wait_for_picture(engine, canvas, size, |at| {
+            let colors: Vec<_> = points.iter().map(|&(x, y, _)| at(x, y)).collect();
+            let good = colors.iter().zip(points).all(|(&color, &(_, _, wanted))| match wanted {
+                Some(wanted) => is(color, wanted),
+                None => color == [0, 0, 0],
+            });
+            good.then_some(()).ok_or_else(|| format!("{what}: {colors:?}"))
+        });
+        result
+    };
+    let (wide, tall) = ((640, 360), (360, 640));
+
+    stage.add_scene(engine);
+    let group = stage.add_web_group(engine)?;
+    if stage.add_links(engine, group, &format!("{red}\n{green}"))? != 2 || stage.layers().len() != 2 {
+        return Err("los dos enlaces no entraron en el grupo".into());
+    }
+    // One page on each half of the horizontal canvas.
+    let half = |x| Placement { x, y: 0.5, w: 0.5, h: 0.5 };
+    stage.place(engine, 0, Canvas::Horizontal, half(0.25));
+    stage.place(engine, 1, Canvas::Horizontal, half(0.75));
+    stage.set_visible(engine, 1, Canvas::Vertical, false);
+    stage.set_vertical_link(engine, 0, &blue)?;
+    let (left, right, middle) = ((160, 180), (480, 180), (180, 320));
+    look(Canvas::Horizontal, wide, "enlaces", &[(left.0, left.1, Some(0)), (right.0, right.1, Some(1))])?;
+    // The one of the vertical canvas fills it.
+    look(Canvas::Vertical, tall, "enlace vertical", &[(middle.0, middle.1, Some(2)), (20, 20, Some(2))])?;
+
+    stage.set_group_visible(engine, group, Canvas::Horizontal, false);
+    look(Canvas::Horizontal, wide, "grupo oculto", &[(left.0, left.1, None), (right.0, right.1, None)])?;
+    stage.set_group_visible(engine, group, Canvas::Horizontal, true);
+    stage.set_vertical_link(engine, 0, "")?;
+    look(Canvas::Vertical, tall, "sin enlace vertical", &[(middle.0, middle.1, Some(0)), (20, 20, None)])?;
+
+    stage.move_layer(engine, 0, false);
+    stage.leave_group(engine, 1);
+    stage.remove_group(engine, group);
+    look(Canvas::Horizontal, wide, "fuera del grupo", &[(left.0, left.1, Some(0)), (right.0, right.1, None)])?;
+    stage.select_scene(engine, 0);
+    log::info("PRUEBA DEL MOTOR: varios enlaces en una fuente, correctos");
+    Ok(())
 }
 
 /// A picture (RGBA) as a file of Windows, to look at it.

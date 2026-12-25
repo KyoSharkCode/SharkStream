@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::groups::Group;
 use crate::i18n::tr;
 use crate::pending::PendingPlace;
 use crate::{log, paths};
@@ -109,6 +110,13 @@ impl Kind {
     /// glow can go around it.
     pub fn takes_effects(self) -> bool {
         matches!(self, Kind::Spout | Kind::Image | Kind::Browser)
+    }
+
+    /// The settings of the page of its own a web source can have on the vertical
+    /// canvas. Its sound goes to its own place, where nobody hears it, unless it
+    /// is asked for: the page is usually the same alerts, which would sound twice.
+    pub fn vertical_page(link: &str) -> Value {
+        json!({ "url": link, "width": BROWSER_HEIGHT, "height": BROWSER_WIDTH, "reroute_audio": true })
     }
 
     /// The settings a new layer starts with.
@@ -378,6 +386,13 @@ pub struct Layer {
     /// The stroke and the glow of its source.
     #[serde(default, skip_serializing_if = "Effects::is_default")]
     pub effects: Effects,
+    /// The settings of the source the vertical canvas shows instead, if it has
+    /// one of its own (a web page with a version for each canvas).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vertical: Option<Value>,
+    /// The group of its scene it is in, or 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub group: u32,
 }
 
 fn is_zero(number: &u32) -> bool {
@@ -404,6 +419,8 @@ impl Layer {
             shared: 0,
             pending: None,
             effects: Effects::default(),
+            vertical: None,
+            group: 0,
         }
     }
 
@@ -417,7 +434,11 @@ impl Layer {
 
     /// Where a new layer of its kind starts on `canvas`.
     pub fn default_placement(&self, canvas: Canvas) -> Placement {
-        self.kind.default_placement(canvas)
+        match (canvas, &self.vertical) {
+            // A page made for this canvas fills it.
+            (Canvas::Vertical, Some(_)) => Placement::FULL,
+            _ => self.kind.default_placement(canvas),
+        }
     }
 
     pub fn transform(&self, canvas: Canvas) -> Transform {
@@ -468,6 +489,9 @@ pub struct Scene {
     pub name: String,
     /// From the top one (in front) to the bottom one.
     pub layers: Vec<Layer>,
+    /// The groups its layers are in (see [`crate::groups`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<Group>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -489,7 +513,7 @@ impl Collection {
         if !monitor.is_empty() {
             screen.settings = json!({ "monitor_id": monitor });
         }
-        Collection { scenes: vec![Scene { name: tr("Escena", "Scene").to_string(), layers: vec![screen] }], current: 0 }
+        Collection { scenes: vec![Scene::new(tr("Escena", "Scene").to_string(), vec![screen])], current: 0 }
     }
 
     /// The saved scenes, if there are any that can be read.
@@ -509,17 +533,17 @@ impl Collection {
         }
     }
 
-    /// Makes sure the current scene exists and that the layers that share a
-    /// source say the same about it.
+    /// Makes sure the current scene exists, that the layers that share a source
+    /// say the same about it and that the groups are as they must be.
     pub(crate) fn fixed(mut self) -> Collection {
         self.current = self.current.min(self.scenes.len().saturating_sub(1));
-        let mut sources: HashMap<u32, (Kind, String, Value, Effects)> = HashMap::new();
+        self.scenes.iter_mut().for_each(Scene::fix_groups);
+        let mut sources: HashMap<u32, Layer> = HashMap::new();
         for layer in self.scenes.iter_mut().flat_map(|scene| &mut scene.layers).filter(|layer| layer.shared != 0) {
-            let first = sources
-                .entry(layer.shared)
-                .or_insert_with(|| (layer.kind, layer.name.clone(), layer.settings.clone(), layer.effects));
-            if first.0 == layer.kind {
-                (layer.name, layer.settings, layer.effects) = (first.1.clone(), first.2.clone(), first.3);
+            let first = sources.entry(layer.shared).or_insert_with(|| layer.clone());
+            if first.kind == layer.kind {
+                (layer.name, layer.settings) = (first.name.clone(), first.settings.clone());
+                (layer.effects, layer.vertical) = (first.effects, first.vertical.clone());
             } else {
                 layer.shared = 0;
             }
@@ -539,7 +563,12 @@ impl Collection {
         let mut scenes = self.scenes.clone();
         if !links {
             for layer in scenes.iter_mut().flat_map(|scene| &mut scene.layers) {
-                if let (Kind::Browser, Some(settings)) = (layer.kind, layer.settings.as_object_mut()) {
+                if layer.kind != Kind::Browser {
+                    continue;
+                }
+                // Without its link there is no page of its own for the vertical canvas.
+                layer.vertical = None;
+                if let Some(settings) = layer.settings.as_object_mut() {
                     // The style can have addresses inside too.
                     for key in ["url", "local_file", "css"] {
                         settings.remove(key);
@@ -682,10 +711,11 @@ mod tests {
     #[test]
     fn layers_that_share_a_source_say_the_same() {
         let layer = |kind, name: &str, shared| Layer { shared, ..Layer::new(kind, name.into()) };
-        let scene = |layers| Scene { name: "Escena".into(), layers };
+        let scene = |layers| Scene::new("Escena".into(), layers);
         let mut camera = layer(Kind::Camera, "Cámara", 3);
         camera.settings = json!({ "video_device_id": "una" });
         camera.effects.glow = true;
+        camera.vertical = Some(json!({ "video_device_id": "otra" }));
         let collection = Collection {
             scenes: vec![
                 scene(vec![camera.clone()]),
@@ -697,12 +727,14 @@ mod tests {
         let fixed = Collection::parse(&serde_json::to_string(&collection).unwrap()).unwrap();
         let second = &fixed.scenes[1].layers;
         assert_eq!((second[0].name.as_str(), &second[0].settings), ("Cámara", &camera.settings));
-        assert_eq!(second[0].effects, camera.effects);
+        assert_eq!((second[0].effects, &second[0].vertical), (camera.effects, &camera.vertical));
         // Not the same kind: it was not the same source.
         assert_eq!((second[1].shared, second[1].name.as_str()), (0, "Logo"));
         // A source of one layer is saved as before.
         let plain = serde_json::to_string(&layer(Kind::Image, "Logo", 0)).unwrap();
-        assert!(!plain.contains("shared") && !plain.contains("effects"));
+        for new in ["shared", "effects", "vertical\"", "group"] {
+            assert!(!plain.contains(new), "{new}");
+        }
     }
 
     #[test]

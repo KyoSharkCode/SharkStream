@@ -40,6 +40,11 @@ para la grabación y para el directo; y contorno y brillo propios para las fuent
 transparente (avatar, imagen y web). El directo en 2K queda a prueba: Twitch lo ofrece con
 su emisión mejorada, que está por hacer.
 
+## La 0.1.6
+
+Una fuente web con un enlace para cada lienzo, y grupos de fuentes: varios enlaces en una sola fila de
+la lista.
+
 ## Más adelante
 
 Sin orden cerrado: filtros para las fuentes, textos y videos como fuente, el sonido de una
