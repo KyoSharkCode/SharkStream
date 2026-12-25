@@ -9,7 +9,8 @@ use eframe::egui::{self, pos2, vec2, Key, KeyboardShortcut, Modifiers, Pos2, Sen
 use sharkstream::i18n::{tr, trf};
 use sharkstream::scenes::{Canvas, Kind, Placement, Transform};
 
-use super::{Notice, SharkStreamApp};
+use super::group_panel::{self, GroupAction};
+use super::{canvas_edit, Notice, SharkStreamApp};
 use crate::theme;
 
 /// What a menu entry does.
@@ -18,6 +19,14 @@ pub enum Command {
     AddSource(Kind),
     /// A source of another scene, also in this one: its scene and its place there.
     AddShared(usize, usize),
+    /// A group with a web source, to give it several links.
+    AddWebGroup,
+    /// The source in a new group, in one there is, or out of the one it is in.
+    NewGroup,
+    JoinGroup(u32),
+    LeaveGroup,
+    /// Something about a whole group.
+    Group(u32, GroupCommand),
     /// The scenes to a file, with the addresses of the web pages or without them.
     Export(bool),
     Fit,
@@ -37,6 +46,17 @@ pub enum Command {
     Back,
     Hide,
     Lock,
+    Remove,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroupCommand {
+    Centre(Canvas),
+    Hide(Canvas),
+    Front,
+    Back,
+    Lock(bool),
+    Undo,
     Remove,
 }
 
@@ -228,13 +248,15 @@ impl SharkStreamApp {
     pub(super) fn open_add_menu(&mut self, ctx: &egui::Context, point: Pos2) {
         let mut entries = vec![Entry::Title(tr("Añadir fuente", "Add a source").to_string())];
         entries.extend(Kind::ALL.into_iter().map(|kind| item(kind.name(), "", true, Command::AddSource(kind))));
+        let several = tr("Varios enlaces web (grupo)", "Several web links (group)");
+        entries.push(item(several, "", true, Command::AddWebGroup));
         let others = self.stage.as_ref().map(|stage| (stage, stage.shareable_sources()));
         if let Some((stage, others)) = others.filter(|(_, others)| !others.is_empty()) {
             entries.push(Entry::Separator);
             entries.push(Entry::Title(tr("La misma de otra escena", "The same one of another scene").to_string()));
-            entries.extend(others.into_iter().map(|(scene, index, layer)| {
-                let label = format!("{} · {}", layer.name, stage.scenes()[scene].name);
-                item(&label, "", true, Command::AddShared(scene, index))
+            entries.extend(others.into_iter().map(|other| {
+                let label = format!("{} · {}", other.name, stage.scenes()[other.scene].name);
+                item(&label, "", true, Command::AddShared(other.scene, other.index))
             }));
         }
         self.open_menu(ctx, point, entries, None);
@@ -262,10 +284,12 @@ impl SharkStreamApp {
 
     /// The menu of a source on a canvas, opening at `point` of the window.
     pub(super) fn open_source_menu(&mut self, ctx: &egui::Context, point: Pos2, target: Target) {
-        let Some(layer) = self.stage.as_ref().and_then(|stage| stage.layers().get(target.index)) else { return };
-        let free = !layer.locked;
+        let Some(stage) = &self.stage else { return };
+        let Some(layer) = stage.layers().get(target.index) else { return };
+        let free = !stage.locked(target.index);
+        let can_move = |up| stage.scene().layer_step(target.index, up).is_some();
         let canvas = target.canvas.name().to_lowercase();
-        let entries = vec![
+        let mut entries = vec![
             Entry::Title(trf("{} · lienzo {}", "{} · {} canvas", &[&layer.name, &canvas])),
             item(tr("Ajustar a la pantalla", "Fit to screen"), "Ctrl+F", free, Command::Fit),
             item(tr("Estirar a la pantalla", "Stretch to screen"), "Ctrl+S", free, Command::Stretch),
@@ -293,13 +317,61 @@ impl SharkStreamApp {
                 Command::PasteTransform,
             ),
             Entry::Separator,
-            item(tr("Traer al frente", "Bring to front"), "", target.index > 0, Command::Front),
-            item(tr("Enviar al fondo", "Send to back"), "", true, Command::Back),
+            item(tr("Traer al frente", "Bring to front"), "", can_move(true), Command::Front),
+            item(tr("Enviar al fondo", "Send to back"), "", can_move(false), Command::Back),
             item(&trf("Ocultar en el lienzo {}", "Hide on the {} canvas", &[&canvas]), "", true, Command::Hide),
-            item(if free { tr("Bloquear", "Lock") } else { tr("Desbloquear", "Unlock") }, "", true, Command::Lock),
-            item(tr("Quitar", "Remove"), tr("Supr", "Del"), true, Command::Remove),
+            item(
+                if layer.locked { tr("Desbloquear", "Unlock") } else { tr("Bloquear", "Lock") },
+                "",
+                true,
+                Command::Lock,
+            ),
+            Entry::Separator,
         ];
+        let own = stage.scene().group_of(target.index);
+        if let Some(group) = own {
+            let label = trf("Sacar del grupo «{}»", "Take out of the group «{}»", &[&group.name]);
+            entries.push(item(&label, "", true, Command::LeaveGroup));
+        } else {
+            entries.push(item(tr("Meter en un grupo nuevo", "Put in a new group"), "", true, Command::NewGroup));
+        }
+        for group in stage.scene().groups.iter().filter(|group| own.is_none_or(|own| own.id != group.id)) {
+            let label = trf("Meter en el grupo «{}»", "Put in the group «{}»", &[&group.name]);
+            entries.push(item(&label, "", true, Command::JoinGroup(group.id)));
+        }
+        entries.push(Entry::Separator);
+        entries.push(item(tr("Quitar", "Remove"), tr("Supr", "Del"), true, Command::Remove));
         self.open_menu(ctx, point, entries, Some(target));
+    }
+
+    /// The menu of a group on a canvas, opening at `point` of the window.
+    pub(super) fn open_group_menu(&mut self, ctx: &egui::Context, point: Pos2, id: u32, canvas: Canvas) {
+        let Some(stage) = &self.stage else { return };
+        let Some(group) = stage.scene().group(id) else { return };
+        let name = canvas.name().to_lowercase();
+        let can_move = |up| stage.scene().group_step(id, up).is_some();
+        let on_group =
+            |label: &str, shortcut, enabled, command| item(label, shortcut, enabled, Command::Group(id, command));
+        let lock = if group.locked { tr("Desbloquear", "Unlock") } else { tr("Bloquear", "Lock") };
+        let hide = trf("Ocultar en el lienzo {}", "Hide on the {} canvas", &[&name]);
+        let entries = vec![
+            Entry::Title(trf("{} · lienzo {}", "{} · {} canvas", &[&group.name, &name])),
+            on_group(tr("Centrar en la pantalla", "Centre on screen"), "", !group.locked, GroupCommand::Centre(canvas)),
+            Entry::Separator,
+            on_group(tr("Traer al frente", "Bring to front"), "", can_move(true), GroupCommand::Front),
+            on_group(tr("Enviar al fondo", "Send to back"), "", can_move(false), GroupCommand::Back),
+            on_group(&hide, "", group.visible(canvas), GroupCommand::Hide(canvas)),
+            on_group(lock, "", true, GroupCommand::Lock(!group.locked)),
+            Entry::Separator,
+            on_group(tr("Deshacer el grupo", "Ungroup"), "", true, GroupCommand::Undo),
+            on_group(
+                tr("Quitar con todo lo de dentro", "Remove with everything inside"),
+                tr("Supr", "Del"),
+                true,
+                GroupCommand::Remove,
+            ),
+        ];
+        self.open_menu(ctx, point, entries, None);
     }
 
     /// Shows the open menu, if any, and does what was chosen.
@@ -321,8 +393,10 @@ impl SharkStreamApp {
         if ctx.egui_wants_keyboard_input() {
             return;
         }
-        let Some(index) = self.panel.selected else { return };
-        let target = Target { index, canvas: self.panel.placing };
+        let target = self.panel.selected.map(|index| Target { index, canvas: self.panel.placing });
+        if target.is_none() && self.panel.group.is_none() {
+            return;
+        }
         let ctrl = Modifiers::COMMAND;
         let ctrl_shift = Modifiers::COMMAND | Modifiers::SHIFT;
         let keys = [
@@ -336,7 +410,18 @@ impl SharkStreamApp {
         ];
         for (shortcut, command) in keys {
             if ctx.input_mut(|input| input.consume_shortcut(&shortcut)) {
-                self.run(command, Some(target));
+                match self.panel.group {
+                    Some(id) => {
+                        let command = match command {
+                            Command::Centre => GroupCommand::Centre(self.panel.placing),
+                            Command::Remove => GroupCommand::Remove,
+                            // The others are about the picture of one source.
+                            _ => continue,
+                        };
+                        self.run(Command::Group(id, command), None);
+                    }
+                    None => self.run(command, target),
+                }
             }
         }
         // The arrows nudge it a pixel (ten with Shift).
@@ -362,13 +447,20 @@ impl SharkStreamApp {
         }
     }
 
-    fn nudge(&mut self, target: Target, dx: f32, dy: f32) {
+    /// Moves the chosen source, or the chosen group.
+    fn nudge(&mut self, target: Option<Target>, dx: f32, dy: f32) {
         let (Some(stage), Ok(engine)) = (&mut self.stage, &self.engine) else { return };
-        let Some(layer) = stage.layers().get(target.index) else { return };
-        if layer.locked {
+        if let Some(id) = self.panel.group {
+            canvas_edit::move_group(stage, engine, id, self.panel.placing, [dx, dy]);
+            stage.save();
             return;
         }
-        let (width, height) = super::canvas_edit::canvas_size(target.canvas);
+        let Some(target) = target else { return };
+        let Some(layer) = stage.layers().get(target.index) else { return };
+        if stage.locked(target.index) {
+            return;
+        }
+        let (width, height) = canvas_edit::canvas_size(target.canvas);
         let placement = layer.placement(target.canvas);
         let moved = Placement { x: placement.x + dx / width, y: placement.y + dy / height, ..placement };
         stage.place(engine, target.index, target.canvas, moved);
@@ -382,6 +474,34 @@ impl SharkStreamApp {
             return;
         }
         let (Some(stage), Ok(engine)) = (&mut self.stage, &self.engine) else { return };
+        if let Command::Group(id, command) = command {
+            let action = match command {
+                GroupCommand::Centre(canvas) => {
+                    canvas_edit::centre_group(stage, engine, id, canvas);
+                    stage.save();
+                    return;
+                }
+                GroupCommand::Hide(canvas) => GroupAction::Visible(canvas, false),
+                GroupCommand::Front => GroupAction::ToEnd(true),
+                GroupCommand::Back => GroupAction::ToEnd(false),
+                GroupCommand::Lock(locked) => GroupAction::Lock(locked),
+                GroupCommand::Undo => GroupAction::Undo,
+                GroupCommand::Remove => GroupAction::Remove,
+            };
+            if let Err(message) = group_panel::apply(engine, stage, &mut self.panel, id, action) {
+                self.notice = Some(Notice::Failed(message));
+            }
+            stage.save();
+            return;
+        }
+        if let Command::AddWebGroup = command {
+            match stage.add_web_group(engine) {
+                Ok(id) => self.panel.select_group(Some(id)),
+                Err(message) => self.notice = Some(Notice::Failed(message)),
+            }
+            stage.save();
+            return;
+        }
         if let Command::AddSource(_) | Command::AddShared(..) = command {
             let added = match command {
                 Command::AddShared(scene, index) => stage.add_shared(engine, scene, index),
@@ -389,7 +509,10 @@ impl SharkStreamApp {
                 _ => return,
             };
             match added {
-                Ok(()) => self.panel.select(Some(0)),
+                Ok(()) => match stage.scene().group_of(0).map(|group| group.id) {
+                    Some(id) => self.panel.select_group(Some(id)),
+                    None => self.panel.select(Some(0)),
+                },
                 Err(message) => self.notice = Some(Notice::Failed(message)),
             }
             stage.save();
@@ -397,11 +520,20 @@ impl SharkStreamApp {
         }
         let Some(Target { index, canvas }) = target else { return };
         let Some(layer) = stage.layers().get(index) else { return };
-        let (placement, transform, locked) = (layer.placement(canvas), layer.transform(canvas), layer.locked);
+        let (placement, transform, locked) = (layer.placement(canvas), layer.transform(canvas), stage.locked(index));
+        let own_lock = layer.locked;
         let default_placement = layer.default_placement(canvas);
         let moves = !matches!(
             command,
-            Command::CopyTransform | Command::Front | Command::Back | Command::Hide | Command::Lock | Command::Remove
+            Command::CopyTransform
+                | Command::Front
+                | Command::Back
+                | Command::Hide
+                | Command::Lock
+                | Command::Remove
+                | Command::NewGroup
+                | Command::JoinGroup(_)
+                | Command::LeaveGroup
         );
         if locked && moves {
             return;
@@ -433,20 +565,38 @@ impl SharkStreamApp {
                 }
             }
             Command::Front => {
-                stage.move_layer_to_end(engine, index, true);
-                self.panel.selected = Some(0);
+                self.panel.selected = Some(stage.move_layer_to_end(engine, index, true));
             }
             Command::Back => {
-                stage.move_layer_to_end(engine, index, false);
-                self.panel.selected = Some(stage.layers().len().saturating_sub(1));
+                self.panel.selected = Some(stage.move_layer_to_end(engine, index, false));
             }
             Command::Hide => stage.set_visible(engine, index, canvas, false),
-            Command::Lock => stage.set_locked(index, !locked),
+            Command::Lock => stage.set_locked(index, !own_lock),
             Command::Remove => {
                 stage.remove_layer(engine, index);
                 self.panel.select(None);
             }
-            Command::AddSource(_) | Command::AddShared(..) | Command::Export(_) => {}
+            Command::NewGroup => {
+                if stage.scene().group_of(index).is_none() {
+                    let id = stage.group_layer(index);
+                    self.panel.select_group(Some(id));
+                }
+            }
+            Command::JoinGroup(id) => {
+                stage.join_group(engine, index, id);
+                stage.open_group(id, true);
+                self.panel.select_group(Some(id));
+            }
+            Command::LeaveGroup => {
+                let place = stage.leave_group(engine, index);
+                self.panel.select(None);
+                self.panel.select(Some(place));
+            }
+            Command::AddSource(_)
+            | Command::AddShared(..)
+            | Command::AddWebGroup
+            | Command::Group(..)
+            | Command::Export(_) => {}
         }
         stage.save();
     }

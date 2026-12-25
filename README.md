@@ -19,6 +19,9 @@ escrita en Rust (la ventana es nativa, sin navegador embebido). Está en acceso 
 - **Tus escenas, contigo.** Importa el archivo de escenas de otros programas de streaming y
   exporta las tuyas, con los enlaces de tus fuentes web o sin ellos. La misma fuente puede
   estar en varias escenas, con un sitio distinto en cada una.
+- **Varios enlaces en una sola fuente.** Cada overlay puede llevar un enlace para el lienzo
+  horizontal y otro para el vertical, y tus widgets caben en un grupo que es una sola fila: se mueve,
+  se oculta y se bloquea junto, y cada uno se ajusta por separado.
 - **Contorno y brillo.** Un borde del color y el grosor que quieras y una luz alrededor de tu
   avatar, de una imagen o de una página, sin instalar nada aparte.
 - **Edición con el ratón.** Mueve, cambia el tamaño, recorta, gira y voltea cada fuente en su
