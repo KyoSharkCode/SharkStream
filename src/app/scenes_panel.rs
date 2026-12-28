@@ -14,7 +14,7 @@ use sharkstream::scenes::{Canvas, Crop, Effects, Kind, Layer, Placement, Transfo
 
 use super::group_panel::{self, GroupAction};
 use super::web_panel::{self, WebDraft};
-use super::{canvas_edit, panel_frame, small, Notice, SharkStreamApp};
+use super::{canvas_edit, panel_frame, small, transparent, Notice, SharkStreamApp};
 use crate::engine::{Choice, Engine};
 use crate::icons;
 use crate::stage::Stage;
@@ -185,6 +185,13 @@ impl SharkStreamApp {
         let (Some(stage), Ok(engine)) = (&mut self.stage, &self.engine) else { return };
         let state = &mut self.panel;
         let mut actions = Vec::new();
+        let mut request = transparent::Request::default();
+        let mut recorder = transparent::Section {
+            state: &self.transparent,
+            size: self.settings.transparent_size,
+            half: self.settings.transparent_half,
+            request: &mut request,
+        };
         panel_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.set_min_height(ui.available_height());
@@ -193,7 +200,7 @@ impl SharkStreamApp {
                     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                         // Room for the scroll bar.
                         ui.set_max_width(ui.available_width() - 10.0);
-                        source_details(ui, engine, stage, state, index, &mut actions);
+                        source_details(ui, engine, stage, state, &mut recorder, index, &mut actions);
                     });
                 }
                 None if state.group.is_some_and(|id| stage.scene().group(id).is_some()) => {
@@ -220,6 +227,7 @@ impl SharkStreamApp {
         if let Err(message) = apply_all(engine, stage, state, actions, pointer_down) {
             self.notice = Some(Notice::Failed(message));
         }
+        self.transparent_request(request);
     }
 }
 
@@ -571,6 +579,7 @@ fn source_details(
     engine: &Engine,
     stage: &Stage,
     state: &mut PanelState,
+    recorder: &mut transparent::Section<'_>,
     index: usize,
     actions: &mut Vec<Action>,
 ) {
@@ -731,6 +740,7 @@ fn source_details(
 
     if layer.kind.takes_effects() {
         effects(ui, layer, index, actions);
+        recorder.show(ui, engine, stage, index);
     }
 
     ui.add_space(10.0);

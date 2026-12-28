@@ -37,6 +37,46 @@ impl Resolution {
     }
 }
 
+/// The size of a recording without background: that of the source, or its shape
+/// with the short side of a 2K or 4K picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum TransparentSize {
+    #[serde(rename = "1440p")]
+    TwoK,
+    #[serde(rename = "2160p")]
+    FourK,
+    /// Also for one this version does not have.
+    #[default]
+    #[serde(rename = "original", other)]
+    Original,
+}
+
+impl TransparentSize {
+    /// The longest side of a video, for sources of odd shapes.
+    const LONGEST: f64 = 8192.0;
+
+    /// Width and height of the video for a source of `picture` pixels: even
+    /// numbers, with its shape.
+    pub fn video(self, picture: (u32, u32)) -> (u32, u32) {
+        let (width, height) = (f64::from(picture.0.max(1)), f64::from(picture.1.max(1)));
+        let scale = match self {
+            TransparentSize::Original => 1.0,
+            TransparentSize::TwoK => 1440.0 / width.min(height),
+            TransparentSize::FourK => 2160.0 / width.min(height),
+        };
+        let scale = scale.min(Self::LONGEST / width.max(height));
+        let even = |side: f64| ((side * scale / 2.0).round() as u32 * 2).max(16);
+        (even(width), even(height))
+    }
+
+    /// About how much a minute takes: measured with a drawn figure that fills a
+    /// third of the picture.
+    pub fn gigabytes_per_minute(video: (u32, u32), fps: u32) -> f64 {
+        const BYTES_PER_PIXEL: f64 = 0.167;
+        f64::from(video.0) * f64::from(video.1) * f64::from(fps) * 60.0 * BYTES_PER_PIXEL / 1e9
+    }
+}
+
 /// The language the user chose for the interface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum LanguageChoice {
@@ -89,6 +129,10 @@ pub struct Settings {
     pub transition: Transition,
     /// Whether the plugin of the Stream Deck can control SharkStream.
     pub stream_deck: bool,
+    /// The recordings of one source without background: their size, and half of
+    /// the pictures (30 a second).
+    pub transparent_size: TransparentSize,
+    pub transparent_half: bool,
 }
 
 /// How a scene gives way to the next one.
@@ -151,6 +195,8 @@ impl Default for Settings {
             record_vertical: false,
             transition: Transition::default(),
             stream_deck: false,
+            transparent_size: TransparentSize::Original,
+            transparent_half: false,
         }
     }
 }
@@ -251,6 +297,22 @@ mod tests {
         // One of a later version: Full HD, and the rest is kept.
         let settings = Settings::parse(r#"{"stream_resolution": "2160p", "stream_bitrate": 4500}"#);
         assert_eq!((settings.stream_resolution, settings.stream_bitrate), (Resolution::FullHd, 4500));
+    }
+
+    #[test]
+    fn a_video_without_background_keeps_the_shape_of_the_source() {
+        assert_eq!(TransparentSize::Original.video((1921, 1080)), (1922, 1080));
+        assert_eq!(TransparentSize::TwoK.video((1920, 1080)), (2560, 1440));
+        assert_eq!(TransparentSize::FourK.video((1920, 1080)), (3840, 2160));
+        assert_eq!(TransparentSize::FourK.video((1080, 1920)), (2160, 3840));
+        assert_eq!(TransparentSize::TwoK.video((3840, 2160)), (2560, 1440));
+        // Never longer than the limit.
+        assert_eq!(TransparentSize::FourK.video((4000, 100)), (8192, 204));
+        let size = TransparentSize::gigabytes_per_minute((3840, 2160), 60);
+        assert!((4.5..5.5).contains(&size), "{size}");
+        let settings = Settings::parse(r#"{"transparent_size": "2160p"}"#);
+        assert_eq!((settings.transparent_size, settings.transparent_half), (TransparentSize::FourK, false));
+        assert_eq!(Settings::parse(r#"{"transparent_size": "8K"}"#).transparent_size, TransparentSize::Original);
     }
 
     #[test]

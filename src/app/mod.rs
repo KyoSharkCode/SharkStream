@@ -20,6 +20,7 @@
 //! - `remote.rs`: the control from the Stream Deck.
 //! - `scenes_panel.rs`: the scenes and sources (left) and the chosen source (right).
 //! - `settings_page.rs`: the settings, shown in the place of the previews.
+//! - `transparent.rs`: recording one source without background.
 //! - `updates.rs`: the notice of a new version and the update.
 
 mod about;
@@ -34,6 +35,7 @@ mod remote;
 mod scenes_panel;
 mod settings_page;
 mod stream_info;
+mod transparent;
 mod updates;
 mod web_panel;
 
@@ -62,6 +64,7 @@ use remote::Remote;
 use scenes_panel::PanelState;
 use settings_page::Lists;
 use stream_info::StreamInfo;
+use transparent::Transparent;
 use updates::Updates;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -156,6 +159,8 @@ pub struct SharkStreamApp {
     info: StreamInfo,
     activity: ActivityList,
     recording: Recording,
+    /// The one of a source without background, apart from the other.
+    transparent: Transparent,
     live: Live,
     notice: Option<Notice>,
     /// The window was asked to close during a recording or a stream: it closes
@@ -236,6 +241,7 @@ impl SharkStreamApp {
             info: StreamInfo::default(),
             activity: ActivityList::default(),
             recording: Recording::Off,
+            transparent: Transparent::default(),
             live: Live::Off,
             notice: None,
             close_when_done: false,
@@ -313,7 +319,9 @@ impl SharkStreamApp {
 
     /// Whether something is being recorded or streamed.
     fn busy(&self) -> bool {
-        !matches!(self.recording, Recording::Off) || !self.live.is_off()
+        !matches!(self.recording, Recording::Off)
+            || !matches!(self.transparent.recording, Recording::Off)
+            || !self.live.is_off()
     }
 
     /// Closing the window during a recording or a stream first ends them (and
@@ -325,6 +333,7 @@ impl SharkStreamApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.close_when_done = true;
             self.stop_recording();
+            self.stop_transparent();
             self.stop_stream();
         }
         if self.close_when_done && !busy {
@@ -436,6 +445,7 @@ impl SharkStreamApp {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 self.live_controls(ui);
                 self.record_controls(ui);
+                self.transparent_controls(ui);
                 self.virtual_camera(ui);
                 self.performance_box(ui);
             });
@@ -817,6 +827,7 @@ impl eframe::App for SharkStreamApp {
         self.follow_account();
         self.follow_channel();
         self.follow_recording();
+        self.follow_transparent();
         self.follow_stream();
         self.follow_remote(ctx);
         self.follow_update(ctx);

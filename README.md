@@ -19,6 +19,8 @@ escrita en Rust (la ventana es nativa, sin navegador embebido). Está en acceso 
 - **Tus escenas, contigo.** Importa el archivo de escenas de otros programas de streaming y
   exporta las tuyas, con los enlaces de tus fuentes web o sin ellos. La misma fuente puede
   estar en varias escenas, con un sitio distinto en cada una.
+- **Tu avatar, sin fondo.** Graba una sola fuente con su transparencia en un archivo `.mov`, en 2K o
+  4K, lista para tu editor de video. También mientras transmites.
 - **Varios enlaces en una sola fuente.** Cada overlay puede llevar un enlace para el lienzo
   horizontal y otro para el vertical, y tus widgets caben en un grupo que es una sola fila: se mueve,
   se oculta y se bloquea junto, y cada uno se ajusta por separado.

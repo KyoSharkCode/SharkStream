@@ -695,6 +695,21 @@ impl Stage {
         (size.0 > 0 && size.1 > 0).then_some(size)
     }
 
+    /// Records a source alone, without background (see [`Engine::start_transparent`]).
+    pub fn record_transparent(
+        &self,
+        engine: &Engine,
+        index: usize,
+        folder: &std::path::Path,
+        size: (u32, u32),
+        half: bool,
+    ) -> Result<std::path::PathBuf, crate::engine::RecordingError> {
+        match self.source(index) {
+            Some(source) => engine.start_transparent(source, folder, size, half),
+            None => Err(crate::engine::RecordingError::NotStarted(None)),
+        }
+    }
+
     /// The options a source offers for one of its settings.
     pub fn options(&self, engine: &Engine, index: usize, setting: &str) -> Vec<Choice> {
         self.source(index).map(|source| engine.source_options(source, setting)).unwrap_or_default()

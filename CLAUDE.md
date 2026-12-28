@@ -52,9 +52,10 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
 
 ## Cómo se habla con el motor
 
-- Solo `motor/puente/puente.c` incluye las cabeceras de libobs; Rust llama a sus funciones
+- Solo los `.c` de `motor/puente/` incluyen las cabeceras de libobs; Rust llama a sus funciones
   `ss_…` (declaradas en `src/engine.rs`). Lo nuevo del motor se añade ahí.
-- El puente solo se enlaza con `obs.lib`: puede usar lo que exporta libobs y lo que es
+- El puente solo se enlaza con `obs.lib` y con el FFmpeg del motor (`avcodec`, `avformat`,
+  `avutil`; sus cabeceras y bibliotecas las copia `compilar.ps1` a `motor/salida`): puede usar lo que exporta libobs y lo que es
   `static inline` en sus cabeceras (`os_atomic_…`), pero no `pthread_…` (está en
   `w32-pthreads.dll`, que no se enlaza). Aquí la sintaxis se comprueba con
   `x86_64-w64-mingw32-gcc -fsyntax-only`, que no detecta eso: solo lo ve el enlace en GitHub.
@@ -68,7 +69,7 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
   retirarlas (`obs_source_remove`) antes de soltarlas.
 - Las vistas previas son imágenes de la interfaz, por debajo de todo lo demás (menús y
   desplegables se abren encima). El puente lee cada lienzo en un callback del motor
-  (`obs_add_main_rendered_callback`, uno de cada dos fotogramas): lo dibuja al tamaño
+  (`obs_add_main_rendered_callback`, que el motor llama una vez por cada imagen que compone; se atiende una por fotograma): lo dibuja al tamaño
   pedido (`ss_preview_request`) en un `gs_texrender` y lo copia a la memoria con dos
   `gs_stagesurface` (se lee la del fotograma anterior, para no esperar a la tarjeta). La
   ventana lo recoge con `ss_preview_frame` (un candado de giro con `os_atomic_…`) y lo pinta
@@ -144,6 +145,16 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
   calcula una vez por fotograma aunque la fuente esté en los dos lienzos. Los tamaños son para una
   imagen de 1080 de alto. No puede dibujar fuera de la imagen de la fuente. Los sombreadores se
   compilan al arrancar. Solo para los tipos con fondo transparente (`Kind::takes_effects`).
+- Grabación sin fondo (`motor/puente/sin_fondo.c` y `mov.c`; `src/app/transparent.rs`): una fuente
+  sola, con su contorno y su brillo, en un `.mov` ProRes 4444 con transparencia y el sonido de la
+  mezcla 0 en PCM. Es una vista del motor aparte (`obs_view_add2`, en BGRA, que no toca la
+  transparencia) con una fuente propia que dibuja la elegida y divide el color entre la opacidad (los
+  editores la esperan así; en luz lineal si la fuente es `OBS_SOURCE_SRGB`). La recoge una salida
+  propia. Todo lo del archivo ocurre en el hilo de esa vista, para que el disco no frene el sonido del
+  directo. `mov.c` no usa libobs: se prueba aquí con `motor/puente/pruebas/mov.c`. Calidad constante
+  (`QUALITY`), un hilo por imagen, y archivo legible si se corta (`hybrid_fragmented`). No se usa la
+  salida `ffmpeg_output` del motor: convierte los colores con otra matriz de la que anota. A 30 fps se
+  guarda una imagen de cada dos. Solo para los tipos con fondo transparente (`Kind::takes_effects`).
 - Tipos de capa: avatar por Spout2 (`sharkstream_spout2`, nuestra), pantalla
   (`monitor_capture`), ventana (`window_capture`), juego (`game_capture`), cámara
   (`dshow_input`), imagen (`image_source`) y web (`browser_source`). Las opciones de
@@ -213,7 +224,7 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
 - `SharkStream.exe --probar-motor` arranca el motor sin ventana, monta una escena con una
   fuente de cada tipo (sin guardar nada), comparte una entre dos escenas, exporta e importa,
   comprueba dos páginas web en un grupo y el enlace propio del vertical, prueba el contorno y el brillo mirando los colores de la vista previa (la imagen queda en la
-  descarga `SharkStream-prueba-del-motor`), prepara un desvanecido, graba tres segundos de cada lienzo (también en 2K y reducido a 1080p) y falla si el archivo no
+  descarga `SharkStream-prueba-del-motor`), prepara un desvanecido, graba una figura sin fondo y mira sus colores en el archivo, graba tres segundos de cada lienzo (también en 2K y reducido a 1080p) y falla si el archivo no
   queda escrito o si el registro tiene algún error; lo ejecuta el
   flujo de GitHub (allí no hay GPU: graba con x264). Aquí (Linux) solo se puede comprobar
   con `cargo test` y `cargo check --target x86_64-pc-windows-gnu`.
@@ -224,7 +235,7 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
   etiquetas), `activity_panel.rs` (la actividad), `remote.rs` (el Stream Deck), `mixer.rs` (mezclador),
   `scenes_panel.rs` (escenas y fuentes a la izquierda, la fuente elegida a la derecha), con
   `web_panel.rs` (los enlaces de una fuente web) y `group_panel.rs` (los grupos),
-  `import_export.rs` (traer y guardar escenas),
+  `import_export.rs` (traer y guardar escenas), `transparent.rs` (grabar sin fondo),
   `settings_page.rs` (Ajustes), `updates.rs` (el aviso de versión nueva) y `about.rs` («Acerca de», al final de los Ajustes; sin
   Ko-fi, que en la familia solo va en SharkTools y en las webs). Lo que sigue pasando con la ventana minimizada (el directo,
   la grabación, el cierre, la cuenta) va en `App::logic`, no en `App::ui`: minimizada, eframe
@@ -322,6 +333,7 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
 - 0.1.5: importar y exportar escenas, la misma fuente en varias escenas, 2K para la grabación y el
   directo, y contorno y brillo.
 - 0.1.6: un enlace para cada lienzo en la misma fuente web y grupos de fuentes.
+- 0.1.7: grabar una fuente sin fondo, en 2K o 4K.
 - Mientras se trabaja en la siguiente, la versión lleva `-dev` (por ejemplo
   `0.1.3-dev`); la compilación no deja publicar una versión `-dev`.
 

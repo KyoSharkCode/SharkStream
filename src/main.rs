@@ -151,6 +151,9 @@ fn test_engine() -> ExitCode {
         })
         .and_then(|()| test_recording(&engine, Canvas::Horizontal, Resolution::TwoK))
         .and_then(|()| test_recording(&engine, Canvas::Vertical, Resolution::FullHd));
+    if let Err(problem) = test_transparent(&engine, &mut stage) {
+        log::error(&format!("PRUEBA DEL MOTOR: la grabación sin fondo falló ({problem})"));
+    }
     stage.release(&engine);
     drop(engine);
     if let Err(problem) = recorded {
@@ -222,6 +225,75 @@ fn test_effects(engine: &engine::Engine, stage: &mut stage::Stage) -> Result<(),
         log::info("PRUEBA DEL MOTOR: contorno y brillo correctos");
     }
     result
+}
+
+/// A figure half opaque and half transparent, recorded without background while
+/// the canvas is recorded too: as it is, and with the filter of the stroke, which
+/// is mixed in another way. The colours in the file must be those of the figure.
+fn test_transparent(engine: &engine::Engine, stage: &mut stage::Stage) -> Result<(), String> {
+    use std::time::{Duration, Instant};
+
+    let picture = paths::data_dir().join("prueba-de-figura.png");
+    std::fs::write(&picture, include_bytes!("../motor/puente/pruebas/figura.png"))
+        .map_err(|error| error.to_string())?;
+    stage.add_scene(engine);
+    stage.add_layer(engine, Kind::Image)?;
+    stage.set_text(engine, 0, Canvas::Horizontal, "file", &picture.to_string_lossy());
+    let waiting = Instant::now();
+    while stage.source_size(engine, 0, Canvas::Horizontal) != Some((64, 64)) {
+        if waiting.elapsed() > Duration::from_secs(10) {
+            return Err("la figura no se cargó".into());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    let folder = paths::data_dir().join("prueba-de-grabacion");
+    // Y, U, V and opacity (BT.709, 10 bits): orange, half transparent blue, nothing.
+    let wanted = [[562, 298, 724, 1023], [354, 825, 346, 514], [64, 512, 512, 0]];
+    for (stroke, half) in [(false, false), (true, true)] {
+        let effects = Effects { stroke, stroke_size: 2.0, ..Default::default() };
+        stage.set_effects(engine, 0, effects);
+        engine
+            .start_recording(&folder, Canvas::Horizontal, Resolution::FullHd)
+            .map_err(|error| format!("a la vez que la normal: {}", error.message()))?;
+        let file = stage.record_transparent(engine, 0, &folder, (720, 720), half).map_err(|error| error.message())?;
+        std::thread::sleep(Duration::from_secs(2));
+        let late = engine.transparent_late();
+        engine.stop_transparent();
+        engine.stop_recording();
+        let waiting = Instant::now();
+        while engine.recording_transparent() || engine.recording() {
+            if waiting.elapsed() > Duration::from_secs(20) {
+                return Err("no terminó de guardarse".into());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        engine.transparent_end().map_err(|error| error.message())?;
+        // The middle of each half, and a corner.
+        let points = [[270, 360], [450, 360], [20, 20]];
+        let (values, pictures, samples) =
+            engine.look_at_movie(&file, 10, points).ok_or("el archivo no se pudo leer")?;
+        log::info(&format!(
+            "PRUEBA DEL MOTOR: sin fondo, contorno {stroke}: {pictures} imágenes, {samples} muestras, \
+             {:.1} % tarde, {values:?}",
+            late * 100.0
+        ));
+        let near = values.iter().flatten().zip(wanted.iter().flatten()).all(|(&a, &b)| a.abs_diff(b) <= 16);
+        if !near {
+            return Err(format!("los colores no son los de la figura: {values:?}, se esperaba {wanted:?}"));
+        }
+        // As long as the sound, within a tenth of a second.
+        let length = |count: u32, rate: u32| f64::from(count) / f64::from(rate);
+        let (video, sound) = (length(pictures, if half { 30 } else { 60 }), length(samples, 48000));
+        if !(1.5..4.0).contains(&video) || (video - sound).abs() > 0.1 {
+            return Err(format!("dura {video:.2} s de imagen y {sound:.2} s de sonido"));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&folder);
+    let _ = std::fs::remove_file(&picture);
+    stage.select_scene(engine, 0);
+    log::info("PRUEBA DEL MOTOR: grabación sin fondo correcta");
+    Ok(())
 }
 
 /// Looks at the preview of `canvas` until `check` likes it, given how to read the
