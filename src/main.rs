@@ -255,8 +255,9 @@ fn test_transparent(engine: &engine::Engine, stage: &mut stage::Stage) -> Result
     let plain = [orange, [354, 825, 346, 514], nothing, nothing];
     let stroked = [orange, [522, 497, 226, 1023], [691, 167, 105, 1023], nothing];
     for (stroke, half, wanted) in [(false, false, plain), (true, true, stroked)] {
-        // Two pixels of the figure, which is 64 high.
-        let effects = Effects { stroke, stroke_size: 34.0, stroke_color: [0, 255, 0], ..Default::default() };
+        // A little over two pixels of the figure, which is 64 high.
+        let effects =
+            Effects { stroke, stroke_size: Effects::LARGEST_STROKE, stroke_color: [0, 255, 0], ..Default::default() };
         stage.set_effects(engine, 0, effects);
         engine
             .start_recording(&folder, Canvas::Horizontal, Resolution::FullHd)
@@ -275,7 +276,7 @@ fn test_transparent(engine: &engine::Engine, stage: &mut stage::Stage) -> Result
         }
         engine.transparent_end().map_err(|error| error.message())?;
         // The middle of each half, just beside the figure, and a corner.
-        let points = [[270, 360], [450, 360], [174, 360], [20, 20]];
+        let points = [[270, 360], [450, 360], [173, 360], [20, 20]];
         let (values, pictures, samples) =
             engine.look_at_movie(&file, 10, points).ok_or("el archivo no se pudo leer")?;
         log::info(&format!(
