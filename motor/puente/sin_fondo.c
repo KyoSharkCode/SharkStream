@@ -35,7 +35,6 @@
 static const char *shaders =
 	"uniform float4x4 ViewProj;\n"
 	"uniform texture2d image;\n"
-	"uniform float linear_light;\n"
 	"\n"
 	"sampler_state smooth_one {\n"
 	"	Filter   = Linear;\n"
@@ -56,24 +55,12 @@ static const char *shaders =
 	"	return vert_out;\n"
 	"}\n"
 	"\n"
-	"float3 to_linear(float3 value)\n"
-	"{\n"
-	"	return (value <= 0.04045) ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4);\n"
-	"}\n"
-	"\n"
-	"float3 from_linear(float3 value)\n"
-	"{\n"
-	"	return (value <= 0.0031308) ? value * 12.92 : 1.055 * pow(value, 1.0 / 2.4) - 0.055;\n"
-	"}\n"
-	"\n"
 	"float4 PSApart(VertInOut vert_in) : TARGET\n"
 	"{\n"
 	"	float4 color = image.Sample(smooth_one, vert_in.uv);\n"
 	"	if (color.a <= 0.0)\n"
 	"		return float4(0.0, 0.0, 0.0, 0.0);\n"
-	"	float3 plain = saturate(color.rgb / color.a);\n"
-	"	float3 light = from_linear(saturate(to_linear(color.rgb) / color.a));\n"
-	"	return float4((linear_light > 0.5) ? light : plain, color.a);\n"
+	"	return float4(saturate(color.rgb / color.a), color.a);\n"
 	"}\n"
 	"\n"
 	"technique Apart\n"
@@ -98,10 +85,17 @@ static struct {
 	uint32_t height;
 	/* One picture out of this many of the engine. */
 	uint32_t divisor;
+	uint32_t fps_num;
+	uint32_t fps_den;
 
 	/* Asked to end; and the file is closed, with this code (OBS_OUTPUT_…). */
 	volatile bool stopping;
 	volatile bool finished;
+
+	/* The pictures in the video so far, and those of them that are the one
+	 * before again, because the computer was late. */
+	volatile long pictures;
+	volatile long repeated;
 
 	/* The sound that came and is not in the file yet, guarded by `lock` (a
 	 * spin lock: the copies are short), and when its first sample was (0:
@@ -114,10 +108,14 @@ static struct {
 	struct ss_mov *mov;
 	uint32_t ticks;
 	const uint8_t *last;
+	/* The sound that waits to be written, how much of it is from before the
+	 * first picture, and how much was written. */
+	struct darray waiting;
+	bool sound_placed;
+	uint64_t sound_extra;
+	uint64_t sound_written;
 	/* When the video began, in the clock of the engine. */
 	uint64_t started_at;
-	bool sound_started;
-	struct darray writing;
 } now;
 
 /* How the last one ended. */
@@ -179,22 +177,6 @@ static uint32_t painter_height(void *data)
 	return now.height;
 }
 
-static void take_filter(obs_source_t *source, obs_source_t *filter, void *param)
-{
-	(void)source;
-	if (obs_source_enabled(filter))
-		*(obs_source_t **)param = filter;
-}
-
-/* Whether the picture of the source is mixed as light and not as the values are
- * stored: it says so, or its stroke and glow do, which draw it if it has them. */
-static bool mixes_light(obs_source_t *source)
-{
-	obs_source_t *drawn = source;
-	obs_source_enum_filters(source, take_filter, &drawn);
-	return (obs_source_get_output_flags(drawn) & OBS_SOURCE_SRGB) != 0;
-}
-
 static void painter_render(void *data, gs_effect_t *unused)
 {
 	struct painter *painter = data;
@@ -213,9 +195,9 @@ static void painter_render(void *data, gs_effect_t *unused)
 	gs_ortho(0.0f, (float)width, 0.0f, (float)height, -100.0f, 100.0f);
 	gs_blend_state_push();
 	gs_blend_function_separate(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA, GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
-	const bool linear = gs_set_linear_srgb(true);
+	/* The sources this is offered for (Kind::takes_effects) leave here the values
+	 * as they are stored, multiplied by the opacity: dividing undoes it. */
 	obs_source_video_render(now.source);
-	gs_set_linear_srgb(linear);
 	gs_blend_state_pop();
 	gs_texrender_end(painter->picture);
 
@@ -233,7 +215,6 @@ static void painter_render(void *data, gs_effect_t *unused)
 	gs_matrix_translate3f(((float)now.width - drawn_width) / 2.0f, ((float)now.height - drawn_height) / 2.0f, 0.0f);
 	gs_matrix_scale3f(scale, scale, 1.0f);
 	gs_effect_set_texture(gs_effect_get_param_by_name(effect, "image"), gs_texrender_get_texture(painter->picture));
-	gs_effect_set_float(gs_effect_get_param_by_name(effect, "linear_light"), mixes_light(now.source) ? 1.0f : 0.0f);
 	while (gs_effect_loop(effect, "Apart"))
 		gs_draw_sprite(NULL, 0, width, height);
 	gs_matrix_pop();
@@ -255,40 +236,44 @@ static struct obs_source_info painter_info = {
 
 /* ---- The output ---- */
 
-/* Writes the sound that came. */
+/* Writes the sound that came, only as far as the pictures go: it arrives before
+ * them, and what is ahead waits for its turn (or is left out at the end). */
 static void write_sound(void)
 {
 	lock_sound();
-	struct darray taken = now.sound;
-	now.sound = now.writing;
 	uint64_t at = now.sound_at;
-	size_t count = taken.num / SOUND_BYTES;
-	/* The next one follows it. */
-	if (at)
-		now.sound_at += count * 1000000000ULL / SAMPLE_RATE;
+	darray_push_back_array(1, &now.waiting, now.sound.array, now.sound.num);
+	now.sound.num = 0;
 	unlock_sound();
-	now.writing = taken;
+	if (!now.waiting.num)
+		return;
 
-	const uint8_t *samples = taken.array;
-	if (count && !now.sound_started) {
-		/* It begins a little before or after the video: what is missing is
-		 * silence and what is left over is not kept. */
+	if (!now.sound_placed) {
+		/* The first one is a little before or after the first picture: what is
+		 * missing is silence and what is left over is not kept. */
+		now.sound_placed = true;
 		int64_t ahead = ((int64_t)at - (int64_t)now.started_at) * SAMPLE_RATE / 1000000000LL;
 		if (ahead < 0) {
-			size_t extra = (uint64_t)-ahead < count ? (size_t)-ahead : count;
-			samples += extra * SOUND_BYTES;
-			count -= extra;
+			now.sound_extra = (uint64_t)-ahead;
 		} else if (ahead > 0 && ahead < SAMPLE_RATE * 10) {
 			uint8_t *silence = bzalloc((size_t)ahead * SOUND_BYTES);
-			ss_mov_sound(now.mov, silence, (uint32_t)ahead);
+			darray_insert_array(1, &now.waiting, 0, silence, (size_t)ahead * SOUND_BYTES);
 			bfree(silence);
 		}
-		now.sound_started = count > 0;
 	}
-	if (count)
-		ss_mov_sound(now.mov, samples, (uint32_t)count);
-	/* Its memory is used again. */
-	now.writing.num = 0;
+
+	uint64_t count = now.waiting.num / SOUND_BYTES;
+	uint64_t used = now.sound_extra < count ? now.sound_extra : count;
+	now.sound_extra -= used;
+	uint64_t length = (uint64_t)now.pictures * now.divisor * SAMPLE_RATE * now.fps_den / now.fps_num;
+	uint64_t room = length > now.sound_written ? length - now.sound_written : 0;
+	uint64_t given = count - used < room ? count - used : room;
+	if (given) {
+		ss_mov_sound(now.mov, (const uint8_t *)now.waiting.array + used * SOUND_BYTES, (uint32_t)given);
+		now.sound_written += given;
+	}
+	if (used + given)
+		darray_erase_range(1, &now.waiting, 0, (size_t)(used + given) * SOUND_BYTES);
 }
 
 /* Closes the file and keeps how it went. */
@@ -361,9 +346,12 @@ static void output_video(void *data, struct video_data *frame)
 		return;
 	if (!now.started_at)
 		now.started_at = frame->timestamp;
-	bool good = frame->data[0] == now.last ? ss_mov_repeat(now.mov)
-					       : ss_mov_picture(now.mov, frame->data[0], frame->linesize[0]);
+	bool again = frame->data[0] == now.last;
+	bool good = again ? ss_mov_repeat(now.mov) : ss_mov_picture(now.mov, frame->data[0], frame->linesize[0]);
 	now.last = frame->data[0];
+	os_atomic_inc_long(&now.pictures);
+	if (again)
+		os_atomic_inc_long(&now.repeated);
 	write_sound();
 	if (!good || ss_mov_error(now.mov))
 		finish();
@@ -406,11 +394,9 @@ static void release(void)
 	}
 	if (now.mov)
 		finish();
-	if (now.video) {
-		uint32_t total = video_output_get_total_frames(now.video);
-		blog(LOG_INFO, "[sin fondo] %u of %u pictures repeated: the computer was late",
-		     video_output_get_skipped_frames(now.video), total);
-	}
+	if (now.pictures)
+		blog(LOG_INFO, "[sin fondo] %ld of %ld pictures repeated because the computer was late", now.repeated,
+		     now.pictures);
 	if (now.view) {
 		obs_view_set_source(now.view, 0, NULL);
 		obs_view_remove(now.view);
@@ -422,7 +408,7 @@ static void release(void)
 		obs_source_release(now.source);
 	}
 	darray_free(&now.sound);
-	darray_free(&now.writing);
+	darray_free(&now.waiting);
 	memset(&now, 0, sizeof(now));
 }
 
@@ -456,6 +442,8 @@ static bool start(void *source, const char *path, uint32_t width, uint32_t heigh
 	now.width = width;
 	now.height = height;
 	now.divisor = divisor ? divisor : 1;
+	now.fps_num = video.fps_num;
+	now.fps_den = video.fps_den;
 	now.source = obs_source_get_ref(source);
 	if (!now.source)
 		return false;
@@ -538,8 +526,8 @@ bool ss_transparent_active(void)
 /* The pictures the computer could not record in time so far, and all of them. */
 void ss_transparent_stats(uint32_t *late, uint32_t *total)
 {
-	*late = now.video ? video_output_get_skipped_frames(now.video) : 0;
-	*total = now.video ? video_output_get_total_frames(now.video) : 0;
+	*late = (uint32_t)os_atomic_load_long(&now.repeated);
+	*total = (uint32_t)os_atomic_load_long(&now.pictures);
 }
 
 /* How the last one ended (OBS_OUTPUT_…) and the reason, in English, if any. */

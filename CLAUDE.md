@@ -149,7 +149,8 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
   sola, con su contorno y su brillo, en un `.mov` ProRes 4444 con transparencia y el sonido de la
   mezcla 0 en PCM. Es una vista del motor aparte (`obs_view_add2`, en BGRA, que no toca la
   transparencia) con una fuente propia que dibuja la elegida y divide el color entre la opacidad (los
-  editores la esperan así; en luz lineal si la fuente es `OBS_SOURCE_SRGB`). La recoge una salida
+  editores la esperan así; el avatar, las imágenes y las webs llegan mezclados como valores
+  guardados, no como luz, aunque su fuente sea `OBS_SOURCE_SRGB`). La recoge una salida
   propia. Todo lo del archivo ocurre en el hilo de esa vista, para que el disco no frene el sonido del
   directo. `mov.c` no usa libobs: se prueba aquí con `motor/puente/pruebas/mov.c`. Calidad constante
   (`QUALITY`), un hilo por imagen, y archivo legible si se corta (`hybrid_fragmented`). No se usa la
