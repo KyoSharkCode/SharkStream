@@ -416,6 +416,29 @@ mod bridge {
         pub fn ss_recording_stop();
         pub fn ss_recording_active() -> bool;
         pub fn ss_recording_result(error: *mut *const c_char) -> c_int;
+        pub fn ss_transparent_start(
+            source: *mut c_void,
+            folder: *const c_char,
+            name: *const c_char,
+            width: u32,
+            height: u32,
+            divisor: u32,
+            path: *mut c_char,
+            path_size: usize,
+        ) -> bool;
+        pub fn ss_transparent_stop();
+        pub fn ss_movie_look(
+            path: *const c_char,
+            wanted: u32,
+            points: *const u32,
+            count: u32,
+            values: *mut u16,
+            pictures: *mut u32,
+            samples: *mut u32,
+        ) -> bool;
+        pub fn ss_transparent_active() -> bool;
+        pub fn ss_transparent_stats(late: *mut u32, total: *mut u32);
+        pub fn ss_transparent_result(error: *mut *const c_char) -> c_int;
         pub fn ss_preview_request(canvas: c_int, width: u32, height: u32);
         pub fn ss_preview_frame(
             canvas: c_int,
@@ -983,6 +1006,125 @@ impl Engine {
         unsafe { bridge::ss_recording_active() }
     }
 
+    /// Starts recording `source` alone, without background, into a .mov of
+    /// `size` pixels in `folder` (created if missing); with `half`, half of the
+    /// pictures. Returns the file.
+    pub fn start_transparent(
+        &self,
+        source: SourceHandle,
+        folder: &std::path::Path,
+        size: (u32, u32),
+        half: bool,
+    ) -> Result<std::path::PathBuf, RecordingError> {
+        use std::ffi::{c_char, CStr, CString};
+
+        let no_folder = || RecordingError::Folder(folder.display().to_string());
+        std::fs::create_dir_all(folder).map_err(|error| {
+            log::error(&format!("No se pudo crear {}: {error}", folder.display()));
+            no_folder()
+        })?;
+        let folder_text = CString::new(sharkstream::paths::for_engine(folder)).map_err(|_| no_folder())?;
+        let name = CString::new(tr("SharkStream sin fondo", "SharkStream no background")).map_err(|_| no_folder())?;
+        let mut path = vec![0 as c_char; 2048];
+        // SAFETY: a source of this engine; `path` has the size given.
+        let started = unsafe {
+            bridge::ss_transparent_start(
+                source.0,
+                folder_text.as_ptr(),
+                name.as_ptr(),
+                size.0,
+                size.1,
+                if half { 2 } else { 1 },
+                path.as_mut_ptr(),
+                path.len(),
+            )
+        };
+        if !started {
+            let error = RecordingError::NotStarted(self.transparent_result().1);
+            log::error(&format!("La grabación sin fondo no empezó: {error:?}"));
+            return Err(error);
+        }
+        // SAFETY: the bridge wrote a text ended in zero.
+        let path = unsafe { CStr::from_ptr(path.as_ptr()) }.to_string_lossy().into_owned();
+        // The engine writes it with forward slashes: rebuilt the Windows way.
+        let file = match std::path::Path::new(&path).file_name() {
+            Some(name) => folder.join(name),
+            None => std::path::PathBuf::from(&path),
+        };
+        log::info(&format!("Grabando sin fondo {}x{} en {}", size.0, size.1, file.display()));
+        Ok(file)
+    }
+
+    /// Asks it to end; it is over when [`Engine::recording_transparent`] says so.
+    pub fn stop_transparent(&self) {
+        log::info("Deteniendo la grabación sin fondo");
+        // SAFETY: the engine is running.
+        unsafe { bridge::ss_transparent_stop() };
+    }
+
+    /// Whether it is running or still closing its file. When it ended, it also
+    /// gives back what it used.
+    pub fn recording_transparent(&self) -> bool {
+        // SAFETY: the engine is running.
+        unsafe { bridge::ss_transparent_active() }
+    }
+
+    /// The share of its pictures (0 to 1) the computer did not record in time.
+    pub fn transparent_late(&self) -> f64 {
+        let (mut late, mut total) = (0, 0);
+        // SAFETY: the engine is running; the two places are valid.
+        unsafe { bridge::ss_transparent_stats(&mut late, &mut total) };
+        f64::from(late) / f64::from(total.max(1))
+    }
+
+    /// How the last one ended.
+    pub fn transparent_end(&self) -> Result<(), RecordingError> {
+        match self.transparent_result() {
+            (0, _) => Ok(()),
+            (code, reason) => {
+                log::error(&format!("La grabación sin fondo terminó con el código {code}: {reason:?}"));
+                Err(RecordingError::Stopped(code, reason))
+            }
+        }
+    }
+
+    /// For the test of the engine: the values (Y, U, V and opacity, of 10 bits) of
+    /// `points` in the picture `wanted` of a movie, and how many pictures and
+    /// samples of sound it has.
+    pub fn look_at_movie<const N: usize>(
+        &self,
+        file: &std::path::Path,
+        wanted: u32,
+        points: [[u32; 2]; N],
+    ) -> Option<([[u16; 4]; N], u32, u32)> {
+        let path = std::ffi::CString::new(sharkstream::paths::for_engine(file)).ok()?;
+        let (mut values, mut pictures, mut samples) = ([[0; 4]; N], 0, 0);
+        // SAFETY: `points` has two numbers for each of the N, and `values` four.
+        let found = unsafe {
+            bridge::ss_movie_look(
+                path.as_ptr(),
+                wanted,
+                points.as_ptr().cast(),
+                N as u32,
+                values.as_mut_ptr().cast(),
+                &mut pictures,
+                &mut samples,
+            )
+        };
+        found.then_some((values, pictures, samples))
+    }
+
+    fn transparent_result(&self) -> (i32, Option<String>) {
+        let mut error = std::ptr::null();
+        // SAFETY: the engine is running; the text belongs to the bridge and is
+        // copied right away.
+        let code = unsafe { bridge::ss_transparent_result(&mut error) };
+        let reason = (!error.is_null())
+            .then(|| unsafe { std::ffi::CStr::from_ptr(error) }.to_string_lossy().into_owned())
+            .filter(|reason| !reason.is_empty());
+        (code, reason)
+    }
+
     /// How the last recording ended.
     pub fn recording_end(&self) -> Result<(), RecordingError> {
         match self.recording_result() {
@@ -1191,6 +1333,39 @@ impl Engine {
     }
 
     pub fn stop_recording(&self) {}
+
+    pub fn start_transparent(
+        &self,
+        _source: SourceHandle,
+        _folder: &std::path::Path,
+        _size: (u32, u32),
+        _half: bool,
+    ) -> Result<std::path::PathBuf, RecordingError> {
+        Err(RecordingError::NotStarted(None))
+    }
+
+    pub fn stop_transparent(&self) {}
+
+    pub fn recording_transparent(&self) -> bool {
+        false
+    }
+
+    pub fn transparent_late(&self) -> f64 {
+        0.0
+    }
+
+    pub fn transparent_end(&self) -> Result<(), RecordingError> {
+        Ok(())
+    }
+
+    pub fn look_at_movie<const N: usize>(
+        &self,
+        _file: &std::path::Path,
+        _wanted: u32,
+        _points: [[u32; 2]; N],
+    ) -> Option<([[u16; 4]; N], u32, u32)> {
+        None
+    }
 
     pub fn recording(&self) -> bool {
         false

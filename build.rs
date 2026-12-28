@@ -9,6 +9,10 @@ fn main() {
     println!("cargo:rerun-if-changed=motor/puente/puente.c");
     println!("cargo:rerun-if-changed=motor/puente/spout.c");
     println!("cargo:rerun-if-changed=motor/puente/brillo.c");
+    println!("cargo:rerun-if-changed=motor/puente/sin_fondo.c");
+    println!("cargo:rerun-if-changed=motor/puente/mov.c");
+    println!("cargo:rerun-if-changed=motor/puente/mov.h");
+    println!("cargo:rerun-if-changed=motor/puente/pruebas/mirar.c");
     println!("cargo:rerun-if-env-changed=SHARKSTREAM_MOTOR");
     println!("cargo:rerun-if-env-changed=SHARKSTREAM_EXIGIR_MOTOR");
 
@@ -44,9 +48,12 @@ fn main() {
         .file(engine.join("puente").join("puente.c"))
         .file(engine.join("puente").join("spout.c"))
         .file(engine.join("puente").join("brillo.c"))
+        .file(engine.join("puente").join("sin_fondo.c"))
+        .file(engine.join("puente").join("mov.c"))
+        .file(engine.join("puente").join("pruebas").join("mirar.c"))
         .include(source.join("libobs"))
         .include(source.join("deps").join("w32-pthreads"))
-        // `obsconfig.h`, written when the engine is configured.
+        // `obsconfig.h`, written when the engine is configured, and those of FFmpeg.
         .include(built.join("include"))
         .std("c17")
         // The texts of the bridge are UTF-8 («Micrófono»).
@@ -56,4 +63,8 @@ fn main() {
 
     println!("cargo:rustc-link-search=native={}", built.join("lib").display());
     println!("cargo:rustc-link-lib=dylib=obs");
+    // The FFmpeg of the engine, for the recording without background.
+    for library in ["avcodec", "avformat", "avutil"] {
+        println!("cargo:rustc-link-lib=dylib={library}");
+    }
 }

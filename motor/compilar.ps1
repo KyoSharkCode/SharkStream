@@ -148,6 +148,16 @@ if (Test-Path $obsConfig) {
     Copy-Item $obsConfig (Join-Path $Salida 'include')
 }
 
+# FFmpeg, para la grabación sin fondo (motor/puente/mov.c): sus cabeceras y las
+# bibliotecas de importación de las que ya van en bin/64bit.
+foreach ($biblioteca in 'avcodec', 'avformat', 'avutil') {
+    $importacion = Get-ChildItem $dependencias.FullName -Recurse -Filter "$biblioteca.lib" | Select-Object -First 1
+    if (-not $importacion) { throw "No se encontró $biblioteca.lib en las dependencias descargadas" }
+    Copy-Item $importacion.FullName $enlace
+    New-Item -ItemType Directory -Force (Join-Path $Salida 'include') | Out-Null
+    Copy-Item (Join-Path $dependencias.FullName "include/lib$biblioteca") (Join-Path $Salida 'include') -Recurse
+}
+
 # Los textos legales del motor viajan con él.
 Copy-Item (Join-Path $obs 'COPYING') (Join-Path $Salida 'LICENCIA-OBS.txt')
 Copy-Item (Join-Path $obs 'AUTHORS') (Join-Path $Salida 'AUTORES-OBS.txt')

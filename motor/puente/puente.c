@@ -173,6 +173,11 @@ void ss_spout_register(void);
 /* Our stroke and glow (brillo.c). */
 void ss_brillo_register(void);
 void ss_brillo_release(void);
+/* The recording of one source without background (sin_fondo.c). */
+void ss_transparent_register(void);
+bool ss_transparent_active(void);
+void ss_transparent_release(void);
+void ss_transparent_unregister(void);
 static void stop_previews(void);
 static void make_transitions(void);
 static void release_transitions(void);
@@ -230,6 +235,7 @@ int ss_engine_start(const char *locale, const char *config_dir, const char *base
 	/* The sources of SharkStream itself. */
 	ss_spout_register();
 	ss_brillo_register();
+	ss_transparent_register();
 	if (!has_input_type("monitor_capture"))
 		return SS_MODULES_FAILED;
 
@@ -341,7 +347,7 @@ int ss_canvas_resize(uint32_t width, uint32_t height)
 	if (before.base_width == width && before.base_height == height)
 		return OBS_VIDEO_SUCCESS;
 	if ((recording && obs_output_active(recording)) || (stream && obs_output_active(stream)) ||
-	    os_atomic_load_bool(&stream_connecting))
+	    os_atomic_load_bool(&stream_connecting) || ss_transparent_active())
 		return OBS_VIDEO_CURRENTLY_ACTIVE;
 
 	/* The encoders read the pictures that are about to go. */
@@ -1270,6 +1276,7 @@ void ss_engine_stop(void)
 	awake_request = NULL;
 	/* What uses the picture and the sound goes first. */
 	stop_previews();
+	ss_transparent_release();
 	release_stream();
 	release_recording();
 	stop_audio();
@@ -1291,6 +1298,7 @@ void ss_engine_stop(void)
 	while (obs_wait_for_destroy_queue()) {
 	}
 	ss_brillo_release();
+	ss_transparent_unregister();
 	obs_shutdown();
 }
 
@@ -1301,8 +1309,7 @@ void ss_engine_stop(void)
  * engine draws every canvas the application asks for into a texture of the size
  * of its preview, copies it to memory through a staging surface (the one of the
  * frame before, so the graphics card never waits) and leaves it for the
- * application, which takes it with ss_preview_frame. Half the frames are
- * skipped: 30 pictures a second are plenty for a preview. */
+ * application, which takes it with ss_preview_frame. */
 
 #define SS_CANVAS_COUNT 2
 
@@ -1328,7 +1335,7 @@ struct reader {
 };
 
 static struct reader readers[SS_CANVAS_COUNT];
-static uint32_t reader_ticks;
+static uint64_t reader_frame_time;
 static bool readers_started;
 
 static void lock_reader(struct reader *reader)
@@ -1417,8 +1424,12 @@ static void draw_reader(struct reader *reader, int canvas)
 static void on_rendered(void *param)
 {
 	(void)param;
-	if (reader_ticks++ % 2)
+	/* The engine calls it once for each picture it draws: the two canvases and
+	 * the one without background. Once a frame is enough. */
+	uint64_t frame_time = obs_get_video_frame_time();
+	if (frame_time == reader_frame_time)
 		return;
+	reader_frame_time = frame_time;
 	for (int canvas = 0; canvas < SS_CANVAS_COUNT; canvas++) {
 		struct reader *reader = &readers[canvas];
 		uint32_t width = (uint32_t)os_atomic_load_long(&reader->want_width);

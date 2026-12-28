@@ -45,6 +45,11 @@ su emisión mejorada, que está por hacer.
 Una fuente web con un enlace para cada lienzo, y grupos de fuentes: varios enlaces en una sola fila de
 la lista.
 
+## La 0.1.7
+
+Grabar una sola fuente (el avatar, una imagen o una página) sin fondo, en un `.mov` con
+transparencia y sonido, con su tamaño original, en 2K o en 4K.
+
 ## Más adelante
 
 Sin orden cerrado: filtros para las fuentes, textos y videos como fuente, el sonido de una

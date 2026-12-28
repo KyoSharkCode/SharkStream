@@ -49,7 +49,7 @@ pwsh motor/compilar.ps1
 ```
 
 El resultado queda en `motor/salida` (no se sube al repositorio): el motor y sus módulos,
-las bibliotecas de las que dependen, `lib/obs.lib` para enlazar la aplicación y los textos
+las bibliotecas de las que dependen, `lib/obs.lib` (y las de FFmpeg) para enlazar la aplicación y los textos
 legales de OBS.
 
 En GitHub lo hace el flujo «Compilación» (`.github/workflows/build.yml`), que guarda el
