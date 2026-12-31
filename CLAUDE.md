@@ -99,8 +99,9 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
   imagen: uno ya iniciado no la acepta. El directo va por RTMP en H.264; el 2K oficial de Twitch
   es con su emisión mejorada, que está por hacer.
 - Lienzos: el horizontal es el lienzo principal del motor (de 1920 × 1080 a 3840 × 2160, el que
-  mezcla el sonido); el vertical (lo mismo, de pie) lo crea el puente con `obs_canvas_create_private`
-  (`ACTIVATE | SCENE_REF`, sin `MIX_AUDIO`, para no mezclar el sonido dos veces). Cada
+  mezcla el sonido); el vertical (lo mismo, de pie) lo crea el puente con `obs_canvas_create`
+  (nunca `_private`: `obs_reset_video` se olvida de los privados y puede borrar el horizontal en su
+  lugar; `ACTIVATE | SCENE_REF`, sin `MIX_AUDIO`, para no mezclar el sonido dos veces). Cada
   vista previa dibuja su lienzo (`obs_render_canvas_texture_src_color_only` para el
   vertical). La grabación toma el vídeo del lienzo elegido (`obs_canvas_get_video`); el
   directo, por ahora, solo el horizontal.

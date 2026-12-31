@@ -345,8 +345,12 @@ static bool make_vertical_canvas(uint32_t width, uint32_t height)
 	video.output_width = width;
 	video.output_height = height;
 	/* Its sources become active when shown, and it keeps its scenes; the sound
-	 * is mixed only once, by the horizontal canvas. */
-	vertical = obs_canvas_create_private("Vertical", &video, ACTIVATE | SCENE_REF);
+	 * is mixed only once, by the horizontal canvas. Not a private canvas: the
+	 * engine forgets those when the video is made again (it goes through them by
+	 * their names) and is left with the address of a picture it has freed. If
+	 * the one of the horizontal canvas lands there, it is freed as if it were
+	 * the vertical one. */
+	vertical = obs_canvas_create("Vertical", &video, ACTIVATE | SCENE_REF);
 	return vertical != NULL;
 }
 
