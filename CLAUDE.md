@@ -93,7 +93,8 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
 - Resolución (`Resolution` en `src/settings.rs`): 1080p o 2K, por separado para la grabación y el
   directo; la grabación, también en 4K. Los lienzos miden lo que la mayor de las dos (`canvas_resolution`, `engine::canvas_size`);
   la que es menor se reduce en la tarjeta (`give_picture` en el puente). Se cambia sin reiniciar
-  el motor (`ss_canvas_resize`), nunca durante una grabación o un directo, y después hay que
+  el motor (`ss_canvas_resize`, con el hilo del sonido detenido en `hold_sound`: `obs_reset_video`
+  destruye un candado que ese hilo usa, y sin eso el programa se cerraba o la grabación no terminaba), nunca durante una grabación o un directo, y después hay que
   recolocar las capas (`Stage::place_all`). Los codificadores se crean de nuevo si cambia su
   imagen: uno ya iniciado no la acepta. El directo va por RTMP en H.264; el 2K oficial de Twitch
   es con su emisión mejorada, que está por hacer.
@@ -247,6 +248,8 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
   primera que muestre su ventana y termina. `--probar-motor` no lo mira.
 - Durante una grabación o un directo, el equipo y la pantalla no se suspenden
   (`ss_keep_awake`, siempre desde el hilo de la ventana).
+- Si el programa se rompe, el motor dice dónde y queda en el registro (`on_crash` en `puente.c`), como
+  módulo y dirección. Para ponerle nombres: enlazar con `/MAP` y restar la base del módulo.
 - El registro (`src/log.rs`) deja los enlaces web solo con su sitio: los de los overlays
   llevan la clave de su dueña. El de la sesión anterior queda en `registro-anterior.txt`.
 - Actualización (`src/update.rs` y `src/app/updates.rs`), como en SharkDown: al abrirse

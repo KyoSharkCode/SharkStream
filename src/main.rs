@@ -141,6 +141,14 @@ fn test_engine() -> ExitCode {
         Some(encoder) => log::info(&format!("PRUEBA DEL MOTOR: codificador {}", encoder.name())),
         None => log::error("PRUEBA DEL MOTOR: sin codificador de video"),
     }
+    // Changing the size again and again, with the sound running: what is recorded
+    // next shows whether the engine is still in one piece.
+    for resolution in [Resolution::TwoK, Resolution::FourK, Resolution::FullHd].repeat(4) {
+        if !engine.resize_canvases(resolution) {
+            log::error(&format!("PRUEBA DEL MOTOR: los lienzos no pasaron a {resolution:?}"));
+        }
+    }
+    stage.place_all(&engine);
     // Each canvas, one after the other; then the canvases go to 2K, recorded as
     // they are and scaled down.
     let recorded = test_recording(&engine, Canvas::Horizontal, Resolution::FullHd)

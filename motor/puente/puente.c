@@ -248,12 +248,6 @@ int ss_engine_start(const char *locale, const char *config_dir, const char *base
 	if (!obs_startup(locale, config_dir, NULL))
 		return SS_STARTUP_FAILED;
 
-	struct obs_audio_info audio = {0};
-	audio.samples_per_sec = 48000;
-	audio.speakers = SPEAKERS_STEREO;
-	if (!obs_reset_audio(&audio))
-		return SS_AUDIO_FAILED;
-
 	struct obs_video_info video = video_settings(width, height, fps);
 	int result = obs_reset_video(&video);
 	if (result != OBS_VIDEO_SUCCESS) {
@@ -261,6 +255,14 @@ int ss_engine_start(const char *locale, const char *config_dir, const char *base
 			*detail = result;
 		return SS_VIDEO_FAILED;
 	}
+
+	/* After the video: its thread looks at the pictures from the start (see
+	 * hold_sound). */
+	struct obs_audio_info audio = {0};
+	audio.samples_per_sec = 48000;
+	audio.speakers = SPEAKERS_STEREO;
+	if (!obs_reset_audio(&audio))
+		return SS_AUDIO_FAILED;
 
 	int loaded = load_modules(base_dir);
 	blog(LOG_INFO, "[sharkstream] %d modules loaded", loaded);
@@ -366,6 +368,42 @@ static video_t *canvas_video(int canvas)
 	return canvas == SS_CANVAS_VERTICAL ? (vertical ? obs_canvas_get_video(vertical) : NULL) : obs_get_video();
 }
 
+/* While the video is made again, the engine destroys a lock (mixes_mutex) that the
+ * thread of the sound takes all the time, and makes a new one. If that thread is
+ * using it then, the program breaks or its sound stops for good, and a recording
+ * never ends. So it is stopped first where it holds nothing: in a task of ours,
+ * which the engine runs at the end of each piece of sound. It catches up later. */
+static os_event_t *sound_held;
+static os_event_t *sound_free;
+
+static void wait_held(void *param)
+{
+	(void)param;
+	os_event_signal(sound_held);
+	os_event_wait(sound_free);
+}
+
+static void let_sound_go(void)
+{
+	os_event_signal(sound_free);
+}
+
+/* False if the thread did not come, in which case it is not held. */
+static bool hold_sound(void)
+{
+	if (!sound_held && os_event_init(&sound_held, OS_EVENT_TYPE_MANUAL) != 0)
+		return false;
+	if (!sound_free && os_event_init(&sound_free, OS_EVENT_TYPE_MANUAL) != 0)
+		return false;
+	os_event_reset(sound_held);
+	os_event_reset(sound_free);
+	obs_queue_task(OBS_TASK_AUDIO, wait_held, NULL, false);
+	if (os_event_timedwait(sound_held, 5000) == 0)
+		return true;
+	let_sound_go();
+	return false;
+}
+
 /* Gives the canvases a new size, with the engine running: the horizontal one is
  * `width` x `height`, the vertical one the other way round. Never during a
  * recording or a stream. The layers keep the pixels they had: the application
@@ -385,6 +423,13 @@ int ss_canvas_resize(uint32_t width, uint32_t height)
 	/* The encoders read the pictures that are about to go. */
 	release_stream();
 	release_recording();
+	/* The previews look at the canvases on the graphics thread, and they begin
+	 * again when the window asks for them. */
+	stop_previews();
+	if (!hold_sound()) {
+		blog(LOG_ERROR, "[sharkstream] the sound did not stop: the canvases stay as they were");
+		return OBS_VIDEO_FAIL;
+	}
 
 	struct obs_video_info video = video_settings(width, height, before.fps_num);
 	int result = obs_reset_video(&video);
@@ -399,6 +444,7 @@ int ss_canvas_resize(uint32_t width, uint32_t height)
 	video.base_height = video.output_height = wide;
 	if (vertical && !obs_canvas_reset_video(vertical, &video))
 		blog(LOG_ERROR, "[sharkstream] the vertical canvas could not change its size");
+	let_sound_go();
 	size_transitions();
 	return result;
 }
