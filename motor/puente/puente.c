@@ -18,6 +18,11 @@
 #include <stdio.h>
 #include <string.h>
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
+
 /* Results of ss_engine_start. */
 #define SS_OK 0
 #define SS_STARTUP_FAILED 1
@@ -109,6 +114,29 @@ static void on_log(int level, const char *format, va_list args, void *param)
 		log_fn(level, text, log_param);
 }
 
+/* The program broke, or the engine gives up. What the engine tells (where, and how
+ * it got there) goes to the log line by line, without the other threads and the
+ * list of libraries, and the program ends here: nothing of it can be trusted. */
+static void on_crash(const char *format, va_list args, void *param)
+{
+	static char text[65536];
+	int threads = 0;
+
+	(void)param;
+	vsnprintf(text, sizeof(text), format, args);
+	if (log_fn)
+		log_fn(LOG_ERROR, "[sharkstream] the program broke:", log_param);
+	for (char *line = strtok(text, "\r\n"); line; line = strtok(NULL, "\r\n")) {
+		if (strncmp(line, "Thread ", 7) == 0 && ++threads > 1)
+			break;
+		if (log_fn)
+			log_fn(LOG_ERROR, line, log_param);
+	}
+#ifdef _WIN32
+	TerminateProcess(GetCurrentProcess(), 70);
+#endif
+}
+
 /* Everything libobs logs goes to `fn`, already formatted. It may be called from
  * any thread. */
 void ss_set_log(ss_log_fn fn, void *param)
@@ -116,6 +144,10 @@ void ss_set_log(ss_log_fn fn, void *param)
 	log_fn = fn;
 	log_param = param;
 	base_set_log_handler(on_log, NULL);
+	base_set_crash_handler(on_crash, NULL);
+#ifdef _WIN32
+	obs_init_win32_crash_handler();
+#endif
 }
 
 static bool has_input_type(const char *wanted)
