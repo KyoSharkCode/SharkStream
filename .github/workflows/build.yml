@@ -225,8 +225,8 @@ jobs:
           $dumpbin = (Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -Last 1).FullName
           $clave = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\SharkStream.exe"
           $malas = 0
-          $fin = (Get-Date).AddMinutes(14)
-          foreach ($vez in 1..16) {
+          $fin = (Get-Date).AddMinutes(20)
+          foreach ($vez in 1..24) {
             if ((Get-Date) -gt $fin) { break }
             if ($vez -eq 1) {
               New-Item $clave -Force | Out-Null
@@ -238,7 +238,7 @@ jobs:
             $proceso = Start-Process -FilePath "dist\SharkStream\bin\64bit\SharkStream.exe" -ArgumentList "--probar-motor" -PassThru
             $null = $proceso.Handle
             if (-not $proceso.WaitForExit(150000)) { "VEZ $vez COLGADO"; $proceso.Kill(); Get-Content "$env:SHARKSTREAM_DATOS\registro.txt" -Tail 25; continue }
-            "VEZ $vez codigo $($proceso.ExitCode) memoria $($proceso.PeakWorkingSet64 / 1MB)"
+            "VEZ $vez codigo $($proceso.ExitCode) olvidados $((Select-String -Path "$env:SHARKSTREAM_DATOS\registro.txt" -Pattern "remaining views").Count)"
             if ($proceso.ExitCode -ne 0) {
               $malas++
               Get-Content "$env:SHARKSTREAM_DATOS\registro.txt" -Tail 45
