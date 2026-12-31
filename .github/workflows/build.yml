@@ -193,7 +193,8 @@ jobs:
         env:
           CARGO_PROFILE_RELEASE_STRIP: none
           CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
-        run: cargo build --release
+        shell: pwsh
+        run: cargo rustc --release --bin SharkStream -- -C "link-arg=/MAP:$env:RUNNER_TEMP\mapa.txt"
 
       # La carpeta que se reparte: la aplicación dentro de la estructura del
       # motor (bin, core y data), el plugin de Stream Deck (ya en su sitio) y los textos legales.
@@ -220,11 +221,29 @@ jobs:
         shell: pwsh
         run: |
           $env:SHARKSTREAM_DATOS = "$env:RUNNER_TEMP\datos"
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $dumpbin = (Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -Last 1).FullName
+          $clave = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\SharkStream.exe"
           $malas = 0
-          foreach ($vez in 1..14) {
-            $proceso = Start-Process -FilePath "dist\SharkStream\bin\64bit\SharkStream.exe" -ArgumentList "--probar-motor" -Wait -PassThru
-            "VEZ $vez codigo $($proceso.ExitCode)"
-            if ($proceso.ExitCode -ne 0) { $malas++; Get-Content "$env:SHARKSTREAM_DATOS\registro.txt" -Tail 90 }
+          $fin = (Get-Date).AddMinutes(14)
+          foreach ($vez in 1..16) {
+            if ((Get-Date) -gt $fin) { break }
+            if ($vez -eq 1) {
+              New-Item $clave -Force | Out-Null
+              New-ItemProperty $clave GlobalFlag -PropertyType DWord -Value 0x02000000 -Force | Out-Null
+              New-ItemProperty $clave PageHeapFlags -PropertyType DWord -Value 3 -Force | Out-Null
+            }
+            if ($vez -eq 5) { Remove-Item $clave -Recurse -Force }
+            Remove-Item "dist\SharkStream\bin\64bit\cierre.txt" -ErrorAction Ignore
+            $proceso = Start-Process -FilePath "dist\SharkStream\bin\64bit\SharkStream.exe" -ArgumentList "--probar-motor" -PassThru
+            $null = $proceso.Handle
+            if (-not $proceso.WaitForExit(150000)) { "VEZ $vez COLGADO"; $proceso.Kill(); Get-Content "$env:SHARKSTREAM_DATOS\registro.txt" -Tail 25; continue }
+            "VEZ $vez codigo $($proceso.ExitCode) memoria $($proceso.PeakWorkingSet64 / 1MB)"
+            if ($proceso.ExitCode -ne 0) {
+              $malas++
+              Get-Content "$env:SHARKSTREAM_DATOS\registro.txt" -Tail 45
+              if (Test-Path "dist\SharkStream\bin\64bit\cierre.txt") { python tools\diagnostico.py "dist\SharkStream\bin\64bit\cierre.txt" "$env:RUNNER_TEMP\mapa.txt" $dumpbin | Select-Object -First 420 }
+            }
           }
           "FALLARON $malas"
 

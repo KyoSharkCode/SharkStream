@@ -120,12 +120,21 @@ static void on_log(int level, const char *format, va_list args, void *param)
 static void on_crash(const char *format, va_list args, void *param)
 {
 	static char text[65536];
+	static char entire[4194304];
 	int threads = 0;
 
 	(void)param;
-	vsnprintf(text, sizeof(text), format, args);
+	vsnprintf(entire, sizeof(entire), format, args);
+	snprintf(text, sizeof(text), "%.60000s", entire);
 	if (log_fn)
 		log_fn(LOG_ERROR, "[sharkstream] the program broke:", log_param);
+	{
+		FILE *file = fopen("cierre.txt", "wb");
+		if (file) {
+			fputs(entire, file);
+			fclose(file);
+		}
+	}
 	for (char *line = strtok(text, "\r\n"); line; line = strtok(NULL, "\r\n")) {
 		if (strncmp(line, "Thread ", 7) == 0 && ++threads > 1)
 			break;
