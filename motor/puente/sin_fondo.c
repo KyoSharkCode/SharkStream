@@ -31,6 +31,8 @@
 #define OUTPUT_ID "sharkstream_sin_fondo"
 #define SAMPLE_RATE 48000
 #define SOUND_BYTES 4 /* Stereo, 16 bits. */
+/* The longest the end of the sound is waited for. */
+#define SOUND_WAIT_NS 2000000000ULL
 
 static const char *shaders =
 	"uniform float4x4 ViewProj;\n"
@@ -116,6 +118,8 @@ static struct {
 	uint64_t sound_written;
 	/* When the video began, in the clock of the engine. */
 	uint64_t started_at;
+	/* When it was noticed that it has to end (0: not yet). */
+	uint64_t stopped_at;
 } now;
 
 /* How the last one ended. */
@@ -236,6 +240,12 @@ static struct obs_source_info painter_info = {
 
 /* ---- The output ---- */
 
+/* How many samples last as long as the pictures so far. */
+static uint64_t sound_length(void)
+{
+	return (uint64_t)now.pictures * now.divisor * SAMPLE_RATE * now.fps_den / now.fps_num;
+}
+
 /* Writes the sound that came, only as far as the pictures go: it arrives before
  * them, and what is ahead waits for its turn (or is left out at the end). */
 static void write_sound(void)
@@ -265,7 +275,7 @@ static void write_sound(void)
 	uint64_t count = now.waiting.num / SOUND_BYTES;
 	uint64_t used = now.sound_extra < count ? now.sound_extra : count;
 	now.sound_extra -= used;
-	uint64_t length = (uint64_t)now.pictures * now.divisor * SAMPLE_RATE * now.fps_den / now.fps_num;
+	uint64_t length = sound_length();
 	uint64_t room = length > now.sound_written ? length - now.sound_written : 0;
 	uint64_t given = count - used < room ? count - used : room;
 	if (given) {
@@ -339,7 +349,15 @@ static void output_video(void *data, struct video_data *frame)
 	if (os_atomic_load_bool(&now.finished))
 		return;
 	if (os_atomic_load_bool(&now.stopping)) {
-		finish();
+		/* The sound can come well after the pictures if the computer is busy:
+		 * the file is closed once it is as long as they are. */
+		if (!now.stopped_at)
+			now.stopped_at = os_gettime_ns();
+		if (now.pictures)
+			write_sound();
+		if (now.sound_written >= sound_length() || ss_mov_error(now.mov) ||
+		    os_gettime_ns() - now.stopped_at > SOUND_WAIT_NS)
+			finish();
 		return;
 	}
 	if (now.ticks++ % now.divisor)
@@ -360,7 +378,7 @@ static void output_video(void *data, struct video_data *frame)
 static void output_audio(void *data, struct audio_data *frames)
 {
 	(void)data;
-	if (os_atomic_load_bool(&now.finished) || os_atomic_load_bool(&now.stopping))
+	if (os_atomic_load_bool(&now.finished))
 		return;
 	lock_sound();
 	if (!now.sound_at)
