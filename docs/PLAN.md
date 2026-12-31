@@ -50,6 +50,13 @@ la lista.
 Grabar una sola fuente (el avatar, una imagen o una página) sin fondo, en un `.mov` con
 transparencia y sonido, con su tamaño original, en 2K o en 4K.
 
+## La 0.1.8
+
+Grabación en 4K, con la grabación sin fondo a la misma resolución.
+
+Lo siguiente, hablado con Kyo: colecciones de escenas y un modo «Grabación» (el juego y el avatar en
+archivos aparte con un solo botón, y los sonidos en pistas separadas).
+
 ## Más adelante
 
 Sin orden cerrado: filtros para las fuentes, textos y videos como fuente, el sonido de una

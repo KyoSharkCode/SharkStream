@@ -6,6 +6,7 @@ use eframe::egui::{self, Align, Layout, RichText, Ui};
 
 use sharkstream::i18n::{set_language, tr, trf};
 use sharkstream::log;
+use sharkstream::scenes::Canvas;
 use sharkstream::settings::{LanguageChoice, Resolution, Transition, TransitionKind, STREAM_BITRATES};
 
 use super::live::Account;
@@ -13,6 +14,10 @@ use super::{about, open_page, small, Notice, Page, SharkStreamApp};
 use crate::engine::{Choice, Sound};
 use crate::theme;
 use crate::widgets::{self, ButtonKind, Direction};
+
+/// The sizes of a recording. A stream has the first two.
+const RECORDING_SIZES: [(Resolution, &str); 3] =
+    [(Resolution::FullHd, "1080p"), (Resolution::TwoK, "2K"), (Resolution::FourK, "4K")];
 
 /// The width of the column of the settings.
 const COLUMN: f32 = 620.0;
@@ -302,33 +307,42 @@ impl SharkStreamApp {
 
     fn recording_section(&self, ui: &mut Ui, changes: &mut Vec<Change>) {
         card(ui, tr("Grabación", "Recording"), |ui| {
-            if let Some(chosen) = self.resolution_row(ui, self.settings.record_resolution) {
+            if let Some(chosen) = self.resolution_row(ui, &RECORDING_SIZES, self.settings.record_resolution) {
                 changes.push(Change::RecordResolution(chosen));
             }
             ui.label(small(
                 tr(
-                    "Grabar en 2K ocupa más espacio y da más trabajo a la tarjeta gráfica.",
-                    "Recording in 2K takes more space and gives the graphics card more work.",
+                    "Cuanto mayor es el video, más espacio ocupa y más trabajo da a la tarjeta gráfica.",
+                    "The larger the video, the more space it takes and the more work it gives the graphics card.",
                 ),
                 theme::TEXTO_SECUNDARIO,
             ));
+            if self.settings.record_resolution == Resolution::FourK {
+                ui.label(small(
+                    tr(
+                        "El 4K se nota si lo que grabas también llega en 4K (tu pantalla, el juego o tu avatar): lo que llega más pequeño solo se amplía. Los lienzos pasan a 4K también durante el directo, que se envía en su propia resolución.",
+                        "4K shows if what you record also arrives in 4K (your screen, the game or your avatar): what arrives smaller is only enlarged. The canvases are in 4K during a stream too, which is sent at its own resolution.",
+                    ),
+                    theme::TEXTO_SECUNDARIO,
+                ));
+            }
         });
     }
 
     /// The sizes a video can have. Returns the one chosen, if it changed.
-    fn resolution_row(&self, ui: &mut Ui, current: Resolution) -> Option<Resolution> {
+    fn resolution_row(&self, ui: &mut Ui, sizes: &[(Resolution, &str)], current: Resolution) -> Option<Resolution> {
         let mut chosen = None;
         let busy = self.busy();
         row(ui, tr("Resolución", "Resolution"), |ui| {
             ui.add_enabled_ui(!busy, |ui| {
-                for (resolution, name) in
-                    [(Resolution::FullHd, "1080p (1920 × 1080)"), (Resolution::TwoK, "2K (2560 × 1440)")]
-                {
+                for &(resolution, name) in sizes {
                     if widgets::tab(ui, name, current == resolution).clicked() && current != resolution {
                         chosen = Some(resolution);
                     }
                 }
             });
+            let (width, height) = current.size(Canvas::Horizontal);
+            ui.label(small(format!("{width} × {height}"), theme::TEXTO_SECUNDARIO));
         });
         if busy {
             ui.label(small(
@@ -344,7 +358,7 @@ impl SharkStreamApp {
 
     fn stream_section(&self, ui: &mut Ui, changes: &mut Vec<Change>) {
         card(ui, tr("Directo", "Stream"), |ui| {
-            if let Some(chosen) = self.resolution_row(ui, self.settings.stream_resolution) {
+            if let Some(chosen) = self.resolution_row(ui, &RECORDING_SIZES[..2], self.settings.stream_resolution) {
                 changes.push(Change::StreamResolution(chosen));
             }
             if self.settings.stream_resolution == Resolution::TwoK {

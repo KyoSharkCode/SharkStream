@@ -141,6 +141,14 @@ fn test_engine() -> ExitCode {
         Some(encoder) => log::info(&format!("PRUEBA DEL MOTOR: codificador {}", encoder.name())),
         None => log::error("PRUEBA DEL MOTOR: sin codificador de video"),
     }
+    // Changing the size again and again, with the sound running: what is recorded
+    // next shows whether the engine is still in one piece.
+    for resolution in [Resolution::TwoK, Resolution::FourK, Resolution::FullHd].repeat(4) {
+        if !engine.resize_canvases(resolution) {
+            log::error(&format!("PRUEBA DEL MOTOR: los lienzos no pasaron a {resolution:?}"));
+        }
+    }
+    stage.place_all(&engine);
     // Each canvas, one after the other; then the canvases go to 2K, recorded as
     // they are and scaled down.
     let recorded = test_recording(&engine, Canvas::Horizontal, Resolution::FullHd)
@@ -150,7 +158,15 @@ fn test_engine() -> ExitCode {
             done.then_some(()).ok_or_else(|| "los lienzos no pasaron a 2K".to_string())
         })
         .and_then(|()| test_recording(&engine, Canvas::Horizontal, Resolution::TwoK))
-        .and_then(|()| test_recording(&engine, Canvas::Vertical, Resolution::FullHd));
+        .and_then(|()| test_recording(&engine, Canvas::Vertical, Resolution::FullHd))
+        .and_then(|()| {
+            let done = engine.resize_canvases(Resolution::FourK);
+            stage.place_all(&engine);
+            done.then_some(()).ok_or_else(|| "los lienzos no pasaron a 4K".to_string())
+        })
+        .and_then(|()| test_recording(&engine, Canvas::Horizontal, Resolution::FourK));
+    engine.resize_canvases(Resolution::FullHd);
+    stage.place_all(&engine);
     if let Err(problem) = test_transparent(&engine, &mut stage) {
         log::error(&format!("PRUEBA DEL MOTOR: la grabación sin fondo falló ({problem})"));
     }
@@ -254,7 +270,9 @@ fn test_transparent(engine: &engine::Engine, stage: &mut stage::Stage) -> Result
     let (orange, nothing) = ([562, 298, 724, 1023], [64, 512, 512, 0]);
     let plain = [orange, [354, 825, 346, 514], nothing, nothing];
     let stroked = [orange, [522, 497, 226, 1023], [691, 167, 105, 1023], nothing];
-    for (stroke, half, wanted) in [(false, false, plain), (true, true, stroked)] {
+    for (stroke, half, resolution, wanted) in
+        [(false, false, Resolution::TwoK, plain), (true, true, Resolution::FullHd, stroked)]
+    {
         // A little over two pixels of the figure, which is 64 high.
         let effects =
             Effects { stroke, stroke_size: Effects::LARGEST_STROKE, stroke_color: [0, 255, 0], ..Default::default() };
@@ -262,7 +280,10 @@ fn test_transparent(engine: &engine::Engine, stage: &mut stage::Stage) -> Result
         engine
             .start_recording(&folder, Canvas::Horizontal, Resolution::FullHd)
             .map_err(|error| format!("a la vez que la normal: {}", error.message()))?;
-        let file = stage.record_transparent(engine, 0, &folder, (720, 720), half).map_err(|error| error.message())?;
+        // Another shape than that of the figure, which goes whole in the middle.
+        let (width, height) = resolution.around((64, 64));
+        let file =
+            stage.record_transparent(engine, 0, &folder, (width, height), half).map_err(|error| error.message())?;
         std::thread::sleep(Duration::from_secs(2));
         let late = engine.transparent_late();
         engine.stop_transparent();
@@ -275,15 +296,21 @@ fn test_transparent(engine: &engine::Engine, stage: &mut stage::Stage) -> Result
             std::thread::sleep(Duration::from_millis(20));
         }
         engine.transparent_end().map_err(|error| error.message())?;
-        // The middle of each half, just beside the figure, and a corner.
-        let points = [[270, 360], [450, 360], [173, 360], [20, 20]];
-        let (values, pictures, samples) =
+        // The middle of each half, just beside the figure, and what is left over.
+        let scale = f64::from(height) / 64.0;
+        let across = |x: f64| (width - height) / 2 + ((x + 0.5) * scale - 0.5) as u32;
+        let middle = height / 2;
+        let points = [[across(23.5), middle], [across(39.5), middle], [across(14.95), middle], [20, middle]];
+        let engine::Movie { values, size, pictures, samples } =
             engine.look_at_movie(&file, 10, points).ok_or("el archivo no se pudo leer")?;
         log::info(&format!(
-            "PRUEBA DEL MOTOR: sin fondo, contorno {stroke}: {pictures} imágenes, {samples} muestras, \
+            "PRUEBA DEL MOTOR: sin fondo, contorno {stroke}: {size:?}, {pictures} imágenes, {samples} muestras, \
              {:.1} % tarde, {values:?}",
             late * 100.0
         ));
+        if size != (width, height) {
+            return Err(format!("mide {size:?} en vez de {width} x {height}"));
+        }
         let near = values.iter().flatten().zip(wanted.iter().flatten()).all(|(&a, &b)| a.abs_diff(b) <= 16);
         if !near {
             return Err(format!("los colores no son los de la figura: {values:?}, se esperaba {wanted:?}"));

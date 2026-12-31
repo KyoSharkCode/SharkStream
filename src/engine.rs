@@ -175,6 +175,15 @@ impl Encoder {
     }
 }
 
+/// What the test of the engine sees in a movie (see [`Engine::look_at_movie`]).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub struct Movie<const N: usize> {
+    pub values: [[u16; 4]; N],
+    pub size: (u32, u32),
+    pub pictures: u32,
+    pub samples: u32,
+}
+
 /// Why a recording could not start, or ended badly.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -433,6 +442,8 @@ mod bridge {
             points: *const u32,
             count: u32,
             values: *mut u16,
+            width: *mut u32,
+            height: *mut u32,
             pictures: *mut u32,
             samples: *mut u32,
         ) -> bool;
@@ -1089,16 +1100,16 @@ impl Engine {
     }
 
     /// For the test of the engine: the values (Y, U, V and opacity, of 10 bits) of
-    /// `points` in the picture `wanted` of a movie, and how many pictures and
-    /// samples of sound it has.
+    /// `points` in the picture `wanted` of a movie, its size, and how many
+    /// pictures and samples of sound it has.
     pub fn look_at_movie<const N: usize>(
         &self,
         file: &std::path::Path,
         wanted: u32,
         points: [[u32; 2]; N],
-    ) -> Option<([[u16; 4]; N], u32, u32)> {
+    ) -> Option<Movie<N>> {
         let path = std::ffi::CString::new(sharkstream::paths::for_engine(file)).ok()?;
-        let (mut values, mut pictures, mut samples) = ([[0; 4]; N], 0, 0);
+        let (mut values, mut size, mut pictures, mut samples) = ([[0; 4]; N], (0, 0), 0, 0);
         // SAFETY: `points` has two numbers for each of the N, and `values` four.
         let found = unsafe {
             bridge::ss_movie_look(
@@ -1107,11 +1118,13 @@ impl Engine {
                 points.as_ptr().cast(),
                 N as u32,
                 values.as_mut_ptr().cast(),
+                &mut size.0,
+                &mut size.1,
                 &mut pictures,
                 &mut samples,
             )
         };
-        found.then_some((values, pictures, samples))
+        found.then_some(Movie { values, size, pictures, samples })
     }
 
     fn transparent_result(&self) -> (i32, Option<String>) {
@@ -1363,7 +1376,7 @@ impl Engine {
         _file: &std::path::Path,
         _wanted: u32,
         _points: [[u32; 2]; N],
-    ) -> Option<([[u16; 4]; N], u32, u32)> {
+    ) -> Option<Movie<N>> {
         None
     }
 

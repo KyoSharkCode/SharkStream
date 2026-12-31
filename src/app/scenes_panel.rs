@@ -188,7 +188,7 @@ impl SharkStreamApp {
         let mut request = transparent::Request::default();
         let mut recorder = transparent::Section {
             state: &self.transparent,
-            size: self.settings.transparent_size,
+            resolution: self.settings.record_resolution,
             half: self.settings.transparent_half,
             request: &mut request,
         };

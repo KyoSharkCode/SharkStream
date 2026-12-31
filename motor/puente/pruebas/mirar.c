@@ -19,17 +19,17 @@ static void read_point(const AVFrame *frame, uint32_t x, uint32_t y, uint16_t *o
 }
 
 /* Reads `count` points (x, y) of the picture number `wanted` of the movie into
- * `values`, four for each. Also gives how many pictures and samples of sound the
+ * `values`, four for each. Also gives its size, how many pictures and samples of sound the
  * movie has. False if it cannot be opened or has no such picture. */
 bool ss_movie_look(const char *path, uint32_t wanted, const uint32_t *points, uint32_t count, uint16_t *values,
-		   uint32_t *pictures, uint32_t *samples)
+		   uint32_t *width, uint32_t *height, uint32_t *pictures, uint32_t *samples)
 {
 	AVFormatContext *file = NULL;
 	AVCodecContext *decoder = NULL;
 	AVPacket *packet = av_packet_alloc();
 	AVFrame *frame = av_frame_alloc();
 	bool found = false;
-	*pictures = *samples = 0;
+	*width = *height = *pictures = *samples = 0;
 
 	if (!packet || !frame || avformat_open_input(&file, path, NULL, NULL) < 0 ||
 	    avformat_find_stream_info(file, NULL) < 0)
@@ -41,6 +41,8 @@ bool ss_movie_look(const char *path, uint32_t wanted, const uint32_t *points, ui
 	decoder = codec ? avcodec_alloc_context3(codec) : NULL;
 	if (!decoder || avcodec_parameters_to_context(decoder, file->streams[video]->codecpar) < 0)
 		goto done;
+	*width = (uint32_t)decoder->width;
+	*height = (uint32_t)decoder->height;
 	/* One picture in, one picture out. */
 	decoder->thread_count = 1;
 	if (avcodec_open2(decoder, codec, NULL) < 0)
