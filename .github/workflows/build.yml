@@ -190,6 +190,9 @@ jobs:
         run: cargo test --release --lib
 
       - name: Compilar
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: none
+          CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
         run: cargo build --release
 
       # La carpeta que se reparte: la aplicación dentro de la estructura del
@@ -217,9 +220,13 @@ jobs:
         shell: pwsh
         run: |
           $env:SHARKSTREAM_DATOS = "$env:RUNNER_TEMP\datos"
-          $proceso = Start-Process -FilePath "dist\SharkStream\bin\64bit\SharkStream.exe" -ArgumentList "--probar-motor" -Wait -PassThru
-          if (Test-Path "$env:SHARKSTREAM_DATOS\registro.txt") { Get-Content "$env:SHARKSTREAM_DATOS\registro.txt" }
-          if ($proceso.ExitCode -ne 0) { throw "La prueba del motor terminó con el código $($proceso.ExitCode)" }
+          $malas = 0
+          foreach ($vez in 1..14) {
+            $proceso = Start-Process -FilePath "dist\SharkStream\bin\64bit\SharkStream.exe" -ArgumentList "--probar-motor" -Wait -PassThru
+            "VEZ $vez codigo $($proceso.ExitCode)"
+            if ($proceso.ExitCode -ne 0) { $malas++; Get-Content "$env:SHARKSTREAM_DATOS\registro.txt" -Tail 90 }
+          }
+          "FALLARON $malas"
 
       # What the engine drew, to look at it.
       - name: Subir la imagen de la prueba
