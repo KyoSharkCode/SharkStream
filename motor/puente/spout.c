@@ -173,13 +173,36 @@ static void spout_defaults(obs_data_t *settings)
 	obs_data_set_default_string(settings, "sender", "");
 }
 
-/* Reads the description of the sender; when its texture changed, it is opened
- * again on the next render. */
-static void spout_tick(void *data, float seconds)
+/* Opens the texture of the sender, or lets go of the one there was. */
+static void open_texture(struct spout_source *spout)
 {
-	struct spout_source *spout = data;
-	(void)seconds;
+	spout->reopen = false;
+	drop_texture(spout);
+#ifdef _WIN32
+	if (!spout->handle)
+		return;
+	obs_enter_graphics();
+	spout->texture = gs_texture_open_shared(spout->handle);
+	obs_leave_graphics();
+	if (spout->texture) {
+		spout->retry_wait = 0;
+		return;
+	}
+	spout->retry_wait = spout->retry_wait ? spout->retry_wait * 2 : SPOUT_RETRY_NS;
+	if (spout->retry_wait > SPOUT_RETRY_MAX_NS)
+		spout->retry_wait = SPOUT_RETRY_MAX_NS;
+	spout->retry_at = os_gettime_ns() + spout->retry_wait;
+	if (!spout->warned) {
+		blog(LOG_WARNING, "[spout2] the shared picture of the sender could not be opened");
+		spout->warned = true;
+	}
+#endif
+}
 
+/* Reads the description of the sender and notes whether its texture has to be
+ * opened again. */
+static void check_sender(struct spout_source *spout)
+{
 	uint64_t now = os_gettime_ns();
 	if (now - spout->last_check < SPOUT_CHECK_NS)
 		return;
@@ -217,35 +240,22 @@ static void spout_tick(void *data, float seconds)
 	}
 }
 
+/* Also while no canvas shows the source: it must have a picture to be recorded
+ * without background. */
+static void spout_tick(void *data, float seconds)
+{
+	struct spout_source *spout = data;
+	(void)seconds;
+	check_sender(spout);
+	if (spout->reopen)
+		open_texture(spout);
+}
+
 static void spout_render(void *data, gs_effect_t *effect)
 {
 	struct spout_source *spout = data;
 	(void)effect;
 
-	if (spout->reopen) {
-		spout->reopen = false;
-		if (spout->texture) {
-			gs_texture_destroy(spout->texture);
-			spout->texture = NULL;
-		}
-#ifdef _WIN32
-		if (spout->handle) {
-			spout->texture = gs_texture_open_shared(spout->handle);
-			if (spout->texture) {
-				spout->retry_wait = 0;
-			} else {
-				spout->retry_wait = spout->retry_wait ? spout->retry_wait * 2 : SPOUT_RETRY_NS;
-				if (spout->retry_wait > SPOUT_RETRY_MAX_NS)
-					spout->retry_wait = SPOUT_RETRY_MAX_NS;
-				spout->retry_at = os_gettime_ns() + spout->retry_wait;
-				if (!spout->warned) {
-					blog(LOG_WARNING, "[spout2] the shared picture of the sender could not be opened");
-					spout->warned = true;
-				}
-			}
-		}
-#endif
-	}
 	if (spout->texture)
 		obs_source_draw(spout->texture, 0, 0, 0, 0, false);
 }

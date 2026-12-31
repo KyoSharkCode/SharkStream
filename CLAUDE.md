@@ -91,13 +91,13 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
 - Dispositivos de sonido: se eligen en Ajustes. Las listas salen de las propiedades de
   las propias fuentes (`ss_list`). Vacío significa «el de Windows».
 - Resolución (`Resolution` en `src/settings.rs`): 1080p o 2K, por separado para la grabación y el
-  directo. Los lienzos miden lo que la mayor de las dos (`canvas_resolution`, `engine::canvas_size`);
+  directo; la grabación, también en 4K. Los lienzos miden lo que la mayor de las dos (`canvas_resolution`, `engine::canvas_size`);
   la que es menor se reduce en la tarjeta (`give_picture` en el puente). Se cambia sin reiniciar
   el motor (`ss_canvas_resize`), nunca durante una grabación o un directo, y después hay que
   recolocar las capas (`Stage::place_all`). Los codificadores se crean de nuevo si cambia su
   imagen: uno ya iniciado no la acepta. El directo va por RTMP en H.264; el 2K oficial de Twitch
   es con su emisión mejorada, que está por hacer.
-- Lienzos: el horizontal es el lienzo principal del motor (1920 × 1080 o 2560 × 1440, el que
+- Lienzos: el horizontal es el lienzo principal del motor (de 1920 × 1080 a 3840 × 2160, el que
   mezcla el sonido); el vertical (lo mismo, de pie) lo crea el puente con `obs_canvas_create_private`
   (`ACTIVATE | SCENE_REF`, sin `MIX_AUDIO`, para no mezclar el sonido dos veces). Cada
   vista previa dibuja su lienzo (`obs_render_canvas_texture_src_color_only` para el
@@ -155,7 +155,8 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
   directo. `mov.c` no usa libobs: se prueba aquí con `motor/puente/pruebas/mov.c`. Calidad constante
   (`QUALITY`), un hilo por imagen, y archivo legible si se corta (`hybrid_fragmented`). No se usa la
   salida `ffmpeg_output` del motor: convierte los colores con otra matriz de la que anota. A 30 fps se
-  guarda una imagen de cada dos. Solo para los tipos con fondo transparente (`Kind::takes_effects`).
+  guarda una imagen de cada dos. Mide exactamente lo que la grabación (`Resolution::around`), de pie si la
+  fuente lo está; si su forma es otra, va entera en el medio. Solo para los tipos con fondo transparente (`Kind::takes_effects`).
 - Tipos de capa: avatar por Spout2 (`sharkstream_spout2`, nuestra), pantalla
   (`monitor_capture`), ventana (`window_capture`), juego (`game_capture`), cámara
   (`dshow_input`), imagen (`image_source`) y web (`browser_source`). Las opciones de
@@ -225,7 +226,7 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
 - `SharkStream.exe --probar-motor` arranca el motor sin ventana, monta una escena con una
   fuente de cada tipo (sin guardar nada), comparte una entre dos escenas, exporta e importa,
   comprueba dos páginas web en un grupo y el enlace propio del vertical, prueba el contorno y el brillo mirando los colores de la vista previa (la imagen queda en la
-  descarga `SharkStream-prueba-del-motor`), prepara un desvanecido, graba una figura sin fondo y mira sus colores en el archivo, graba tres segundos de cada lienzo (también en 2K y reducido a 1080p) y falla si el archivo no
+  descarga `SharkStream-prueba-del-motor`), prepara un desvanecido, graba una figura sin fondo y mira sus colores en el archivo, graba tres segundos de cada lienzo (también en 2K, en 4K y reducido a 1080p) y falla si el archivo no
   queda escrito o si el registro tiene algún error; lo ejecuta el
   flujo de GitHub (allí no hay GPU: graba con x264). Aquí (Linux) solo se puede comprobar
   con `cargo test` y `cargo check --target x86_64-pc-windows-gnu`.
@@ -335,6 +336,7 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
   directo, y contorno y brillo.
 - 0.1.6: un enlace para cada lienzo en la misma fuente web y grupos de fuentes.
 - 0.1.7: grabar una fuente sin fondo, en 2K o 4K.
+- 0.1.8: grabación en 4K, y la grabación sin fondo a la resolución de Ajustes.
 - Mientras se trabaja en la siguiente, la versión lleva `-dev` (por ejemplo
   `0.1.3-dev`); la compilación no deja publicar una versión `-dev`.
 

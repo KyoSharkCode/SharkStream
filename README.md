@@ -19,7 +19,7 @@ escrita en Rust (la ventana es nativa, sin navegador embebido). Está en acceso 
 - **Tus escenas, contigo.** Importa el archivo de escenas de otros programas de streaming y
   exporta las tuyas, con los enlaces de tus fuentes web o sin ellos. La misma fuente puede
   estar en varias escenas, con un sitio distinto en cada una.
-- **Tu avatar, sin fondo.** Graba una sola fuente con su transparencia en un archivo `.mov`, en 2K o
+- **Tu avatar, sin fondo.** Graba una sola fuente con su transparencia en un archivo `.mov`, hasta en
   4K, lista para tu editor de video. También mientras transmites.
 - **Varios enlaces en una sola fuente.** Cada overlay puede llevar un enlace para el lienzo
   horizontal y otro para el vertical, y tus widgets caben en un grupo que es una sola fila: se mueve,
@@ -37,7 +37,7 @@ escrita en Rust (la ventana es nativa, sin navegador embebido). Está en acceso 
 - **Plugin para Stream Deck.** Escenas, directo, grabación, sonido, fuentes y la información
   del directo desde sus botones, que muestran lo que pasa en la app. Se instala desde Ajustes.
 - **Graba y transmite con la tarjeta gráfica** (NVENC, AMF o QuickSync) o, si no hay, con el
-  procesador, en 1080p o en 2K. Las grabaciones son MP4 que siguen siendo legibles si el equipo se apaga a
+  procesador, en 1080p o en 2K (las grabaciones, también en 4K). Las grabaciones son MP4 que siguen siendo legibles si el equipo se apaga a
   mitad, y van a la carpeta `SharkStream` de tus videos.
 - **En español y en inglés:** sigue el idioma de Windows o el que elijas en Ajustes.
 

@@ -3,10 +3,10 @@
 
 use std::time::Instant;
 
-use eframe::egui::{self, Ui};
+use eframe::egui::Ui;
 
 use sharkstream::i18n::{tr, trf};
-use sharkstream::settings::TransparentSize;
+use sharkstream::settings::{transparent_gigabytes, Resolution};
 
 use super::{clock, decimal, small, Notice, Recording, SharkStreamApp};
 use crate::engine::{Engine, FPS};
@@ -39,14 +39,14 @@ impl Default for Transparent {
 pub(super) struct Request {
     start: Option<usize>,
     stop: bool,
-    size: Option<TransparentSize>,
     half: Option<bool>,
 }
 
 /// What the section shows, besides the source.
 pub(super) struct Section<'a> {
     pub(super) state: &'a Transparent,
-    pub(super) size: TransparentSize,
+    /// That of the recordings.
+    pub(super) resolution: Resolution,
     pub(super) half: bool,
     pub(super) request: &'a mut Request,
 }
@@ -58,18 +58,6 @@ impl Section<'_> {
         widgets::caption(ui, tr("Grabar sin fondo", "Record without background"));
         let idle = matches!(self.state.recording, Recording::Off);
         ui.add_enabled_ui(idle, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-                for (size, name) in [
-                    (TransparentSize::Original, tr("Original", "Original")),
-                    (TransparentSize::TwoK, "2K"),
-                    (TransparentSize::FourK, "4K"),
-                ] {
-                    if widgets::tab(ui, name, self.size == size).clicked() && idle {
-                        self.request.size = Some(size);
-                    }
-                }
-            });
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 for (half, fps) in [(false, FPS), (true, FPS / 2)] {
@@ -89,20 +77,21 @@ impl Section<'_> {
         self.late_note(ui);
     }
 
-    /// The size of the video, what it takes, and whether it is only enlarged.
+    /// The size of the video, what it takes, and how the source fits in it.
     fn size_note(&self, ui: &mut Ui, picture: (u32, u32)) {
-        let (width, height) = self.size.video(picture);
+        let (width, height) = self.resolution.around(picture);
         let fps = if self.half { FPS / 2 } else { FPS };
-        let gigabytes = decimal(TransparentSize::gigabytes_per_minute((width, height), fps), 1);
+        let gigabytes = decimal(transparent_gigabytes((width, height), fps), 1);
         ui.label(small(
             trf(
-                "Video de {} × {}, unos {} GB por minuto.",
-                "Video of {} × {}, about {} GB per minute.",
+                "Video de {} × {} (la resolución de Ajustes > Grabación), unos {} GB por minuto.",
+                "Video of {} × {} (the resolution in Settings > Recording), about {} GB per minute.",
                 &[&width.to_string(), &height.to_string(), &gigabytes],
             ),
             theme::TEXTO_SECUNDARIO,
         ));
-        if width > picture.0 {
+        // Enlarged until it touches two of the edges.
+        if picture.0 < width && picture.1 < height {
             ui.label(small(
                 trf(
                     "La fuente llega a {} × {}: se ampliará. Para más detalle, sube la resolución en su aplicación.",
@@ -110,6 +99,15 @@ impl Section<'_> {
                     &[&picture.0.to_string(), &picture.1.to_string()],
                 ),
                 theme::AVISO,
+            ));
+        }
+        if picture.0 * height != picture.1 * width {
+            ui.label(small(
+                tr(
+                    "Su forma no es la del video: se verá entera y lo que sobre quedará transparente.",
+                    "Its shape is not that of the video: all of it will show, and what is left over stays transparent.",
+                ),
+                theme::TEXTO_SECUNDARIO,
             ));
         }
     }
@@ -174,9 +172,8 @@ impl Section<'_> {
 
 impl SharkStreamApp {
     pub(super) fn transparent_request(&mut self, request: Request) {
-        if request.size.is_some() || request.half.is_some() {
-            self.settings.transparent_size = request.size.unwrap_or(self.settings.transparent_size);
-            self.settings.transparent_half = request.half.unwrap_or(self.settings.transparent_half);
+        if let Some(half) = request.half {
+            self.settings.transparent_half = half;
             self.settings.save();
         }
         if let Some(index) = request.start {
@@ -193,7 +190,7 @@ impl SharkStreamApp {
             return;
         }
         let Some(picture) = stage.source_size(engine, index, sharkstream::scenes::Canvas::Horizontal) else { return };
-        let size = self.settings.transparent_size.video(picture);
+        let size = self.settings.record_resolution.around(picture);
         self.notice = None;
         match stage.record_transparent(engine, index, &self.recordings_dir, size, self.settings.transparent_half) {
             Ok(file) => {
