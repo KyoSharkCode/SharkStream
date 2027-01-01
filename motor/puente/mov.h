@@ -26,6 +26,11 @@ struct ss_mov *ss_mov_open(const char *path, const struct ss_mov_settings *setti
 bool ss_mov_picture(struct ss_mov *mov, const uint8_t *bgra, size_t row);
 /* The last picture, for one more. */
 bool ss_mov_repeat(struct ss_mov *mov);
+/* From now on the pictures are encoded and kept in memory, not written, until
+ * ss_mov_begin. No sound may be given meanwhile. */
+void ss_mov_hold(struct ss_mov *mov);
+/* Writes what was kept, and all that comes, without the first `skip` pictures. */
+void ss_mov_begin(struct ss_mov *mov, uint64_t skip);
 /* The next `count` samples of the sound. */
 bool ss_mov_sound(struct ss_mov *mov, const uint8_t *samples, uint32_t count);
 /* The first error so far (0: none). */

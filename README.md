@@ -21,6 +21,12 @@ escrita en Rust (la ventana es nativa, sin navegador embebido). Está en acceso 
   estar en varias escenas, con un sitio distinto en cada una.
 - **Tu avatar, sin fondo.** Graba una sola fuente con su transparencia en un archivo `.mov`, hasta en
   4K, lista para tu editor de video. También mientras transmites.
+- **Modo Grabación.** Con un solo botón, el lienzo en un video y tu avatar sin fondo en otro, desde la
+  misma imagen, y cada sonido también en su propia pista. Con sus escenas y sus ajustes, aparte de los
+  del directo.
+- **Fotos sin fondo.** Tu avatar en un PNG transparente, con tres segundos para posar si los quieres.
+- **Colecciones de escenas.** Las de tus directos, las de tus videos y las de tus colaboraciones, cada una
+  por su lado, y una escena se copia de una a otra.
 - **Varios enlaces en una sola fuente.** Cada overlay puede llevar un enlace para el lienzo
   horizontal y otro para el vertical, y tus widgets caben en un grupo que es una sola fila: se mueve,
   se oculta y se bloquea junto, y cada uno se ajusta por separado.

@@ -27,6 +27,11 @@
 
 #include "mov.h"
 
+/* The recording of a canvas (puente.c): forget when the last one began, and when
+ * the one there is did. */
+void ss_recording_expect(void);
+uint64_t ss_recording_began(void);
+
 #define PAINTER_ID "sharkstream_sin_fondo_imagen"
 #define OUTPUT_ID "sharkstream_sin_fondo"
 #define SAMPLE_RATE 48000
@@ -93,6 +98,11 @@ static struct {
 	/* Asked to end; and the file is closed, with this code (OBS_OUTPUT_…). */
 	volatile bool stopping;
 	volatile bool finished;
+
+	/* It has to begin with the same picture as the recording of a canvas that
+	 * starts right after it. When that one is known, the pictures before it are
+	 * left out: until then they are kept in memory. */
+	bool following;
 
 	/* The pictures in the video so far, and those of them that are the one
 	 * before again, because the computer was late. */
@@ -181,18 +191,19 @@ static uint32_t painter_height(void *data)
 	return now.height;
 }
 
-static void painter_render(void *data, gs_effect_t *unused)
+/* Draws `source` alone where the engine is drawing, a picture of `full_width` x
+ * `full_height`, as explained at the top; `picture` is for the first step. False
+ * if the source has no picture. */
+static bool paint(gs_texrender_t *picture, obs_source_t *source, uint32_t full_width, uint32_t full_height)
 {
-	struct painter *painter = data;
-	(void)unused;
-	uint32_t width = obs_source_get_width(now.source);
-	uint32_t height = obs_source_get_height(now.source);
+	uint32_t width = obs_source_get_width(source);
+	uint32_t height = obs_source_get_height(source);
 	if (!effect || !width || !height)
-		return;
+		return false;
 
-	gs_texrender_reset(painter->picture);
-	if (!gs_texrender_begin_with_color_space(painter->picture, width, height, GS_CS_SRGB))
-		return;
+	gs_texrender_reset(picture);
+	if (!gs_texrender_begin_with_color_space(picture, width, height, GS_CS_SRGB))
+		return false;
 	struct vec4 nothing;
 	vec4_zero(&nothing);
 	gs_clear(GS_CLEAR_COLOR, &nothing, 0.0f, 0);
@@ -201,14 +212,14 @@ static void painter_render(void *data, gs_effect_t *unused)
 	gs_blend_function_separate(GS_BLEND_SRCALPHA, GS_BLEND_INVSRCALPHA, GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
 	/* The sources this is offered for (Kind::takes_effects) leave here the values
 	 * as they are stored, multiplied by the opacity: dividing undoes it. */
-	obs_source_video_render(now.source);
+	obs_source_video_render(source);
 	gs_blend_state_pop();
-	gs_texrender_end(painter->picture);
+	gs_texrender_end(picture);
 
 	/* As large as it fits, in the middle: the picture may change its shape. */
-	float scale = (float)now.width / (float)width;
-	if (scale * (float)height > (float)now.height)
-		scale = (float)now.height / (float)height;
+	float scale = (float)full_width / (float)width;
+	if (scale * (float)height > (float)full_height)
+		scale = (float)full_height / (float)height;
 	float drawn_width = (float)width * scale, drawn_height = (float)height * scale;
 
 	const bool srgb = gs_framebuffer_srgb_enabled();
@@ -216,14 +227,22 @@ static void painter_render(void *data, gs_effect_t *unused)
 	gs_blend_state_push();
 	gs_enable_blending(false);
 	gs_matrix_push();
-	gs_matrix_translate3f(((float)now.width - drawn_width) / 2.0f, ((float)now.height - drawn_height) / 2.0f, 0.0f);
+	gs_matrix_translate3f(((float)full_width - drawn_width) / 2.0f, ((float)full_height - drawn_height) / 2.0f, 0.0f);
 	gs_matrix_scale3f(scale, scale, 1.0f);
-	gs_effect_set_texture(gs_effect_get_param_by_name(effect, "image"), gs_texrender_get_texture(painter->picture));
+	gs_effect_set_texture(gs_effect_get_param_by_name(effect, "image"), gs_texrender_get_texture(picture));
 	while (gs_effect_loop(effect, "Apart"))
 		gs_draw_sprite(NULL, 0, width, height);
 	gs_matrix_pop();
 	gs_blend_state_pop();
 	gs_enable_framebuffer_srgb(srgb);
+	return true;
+}
+
+static void painter_render(void *data, gs_effect_t *unused)
+{
+	struct painter *painter = data;
+	(void)unused;
+	paint(painter->picture, now.source, now.width, now.height);
 }
 
 static struct obs_source_info painter_info = {
@@ -286,11 +305,37 @@ static void write_sound(void)
 		darray_erase_range(1, &now.waiting, 0, (size_t)(used + given) * SOUND_BYTES);
 }
 
+/* Looks whether the recording it follows has begun, to begin with its first
+ * picture. With `now_or_never`, it stops waiting. */
+static void follow_recording(bool now_or_never)
+{
+	if (!now.following)
+		return;
+	uint64_t began = ss_recording_began();
+	/* Much longer than any encoder takes to give its first picture. */
+	if (!began && !now_or_never && now.pictures < (long)(3 * now.fps_num / now.fps_den / now.divisor))
+		return;
+	now.following = false;
+	const uint64_t each = 1000000000ULL * now.fps_den * now.divisor / now.fps_num;
+	uint64_t skip = 0;
+	/* To the nearest one: the times are not exact multiples. */
+	if (now.started_at && began > now.started_at)
+		skip = (began - now.started_at + each / 2) / each;
+	if (skip >= (uint64_t)now.pictures)
+		skip = 0;
+	ss_mov_begin(now.mov, skip);
+	now.started_at += skip * each;
+	now.pictures -= (long)skip;
+	blog(LOG_INFO, "[sin fondo] %llu pictures left out, %.1f ms from the recording", (unsigned long long)skip,
+	     began ? ((double)now.started_at - (double)began) / 1000000.0 : 0.0);
+}
+
 /* Closes the file and keeps how it went. */
 static void finish(void)
 {
 	struct ss_mov *mov = now.mov;
 	if (mov) {
+		follow_recording(true);
 		if (now.started_at)
 			write_sound();
 		now.mov = NULL;
@@ -353,6 +398,7 @@ static void output_video(void *data, struct video_data *frame)
 		 * the file is closed once it is as long as they are. */
 		if (!now.stopped_at)
 			now.stopped_at = os_gettime_ns();
+		follow_recording(true);
 		if (now.pictures)
 			write_sound();
 		if (now.sound_written >= sound_length() || ss_mov_error(now.mov) ||
@@ -370,7 +416,9 @@ static void output_video(void *data, struct video_data *frame)
 	os_atomic_inc_long(&now.pictures);
 	if (again)
 		os_atomic_inc_long(&now.repeated);
-	write_sound();
+	follow_recording(false);
+	if (!now.following)
+		write_sound();
 	if (!good || ss_mov_error(now.mov))
 		finish();
 }
@@ -398,6 +446,63 @@ static struct obs_output_info output_info = {
 	.raw_video = output_video,
 	.raw_audio = output_audio,
 };
+
+/* ---- A photo ---- */
+
+struct photo {
+	obs_source_t *source;
+	uint32_t width;
+	uint32_t height;
+	uint8_t *out;
+	bool done;
+};
+
+/* On the graphics thread, between two pictures: where the sources are drawn. */
+static void take_photo(void *param)
+{
+	struct photo *photo = param;
+	const uint32_t width = photo->width, height = photo->height;
+	obs_enter_graphics();
+	gs_texrender_t *picture = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+	gs_texrender_t *whole = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+	gs_stagesurf_t *stage = gs_stagesurface_create(width, height, GS_RGBA);
+	bool drawn = false;
+	if (picture && whole && stage && gs_texrender_begin_with_color_space(whole, width, height, GS_CS_SRGB)) {
+		struct vec4 nothing;
+		vec4_zero(&nothing);
+		gs_clear(GS_CLEAR_COLOR, &nothing, 0.0f, 0);
+		gs_ortho(0.0f, (float)width, 0.0f, (float)height, -100.0f, 100.0f);
+		drawn = paint(picture, photo->source, width, height);
+		gs_texrender_end(whole);
+	}
+	uint8_t *data;
+	uint32_t row;
+	if (drawn) {
+		gs_stage_texture(stage, gs_texrender_get_texture(whole));
+		if (gs_stagesurface_map(stage, &data, &row)) {
+			for (uint32_t y = 0; y < height; y++)
+				memcpy(photo->out + (size_t)y * width * 4, data + (size_t)y * row, (size_t)width * 4);
+			gs_stagesurface_unmap(stage);
+			photo->done = true;
+		}
+	}
+	gs_stagesurface_destroy(stage);
+	gs_texrender_destroy(whole);
+	gs_texrender_destroy(picture);
+	obs_leave_graphics();
+}
+
+/* A picture of `source` alone, without background, of `width` x `height`: RGBA, 8
+ * bits, with the colour not multiplied by the opacity, into `out` (`size` bytes).
+ * Also while it is being recorded. */
+bool ss_photo(void *source, uint32_t width, uint32_t height, uint8_t *out, size_t size)
+{
+	struct photo photo = {source, width, height, out, false};
+	if (!effect || !source || size < (size_t)width * height * 4)
+		return false;
+	obs_queue_task(OBS_TASK_GRAPHICS, take_photo, &photo, true);
+	return photo.done;
+}
 
 /* ---- For the application ---- */
 
@@ -495,6 +600,8 @@ static bool start(void *source, const char *path, uint32_t width, uint32_t heigh
 		blog(LOG_ERROR, "[sin fondo] the file could not be started: %s", last_error);
 		return false;
 	}
+	if (now.following)
+		ss_mov_hold(now.mov);
 	blog(LOG_INFO, "[sin fondo] %u x %u, one of each %u pictures, %d threads", width, height, now.divisor,
 	     settings.threads);
 	return obs_output_start(now.output);
@@ -503,12 +610,16 @@ static bool start(void *source, const char *path, uint32_t width, uint32_t heigh
 /* Starts recording `source` alone, without background, as a video of `width` x
  * `height`, in the folder `folder` (forward slashes, already created), with a
  * name that starts with `name`. `divisor`: 1, all the pictures of the engine; 2,
- * half of them. The path of the file is written to `path`. */
+ * half of them. With `follow`, the recording of a canvas starts right after, and
+ * both begin with the same picture. The path of the file is written to `path`. */
 bool ss_transparent_start(void *source, const char *folder, const char *name, uint32_t width, uint32_t height,
-			  uint32_t divisor, char *path, size_t path_size)
+			  uint32_t divisor, bool follow, char *path, size_t path_size)
 {
 	if (now.source)
 		return false;
+	now.following = follow;
+	if (follow)
+		ss_recording_expect();
 	last_error[0] = '\0';
 	os_atomic_set_long(&last_code, OBS_OUTPUT_SUCCESS);
 
@@ -521,6 +632,12 @@ bool ss_transparent_start(void *source, const char *folder, const char *name, ui
 	/* If the file was created, nothing got to be recorded in it. */
 	os_unlink(path);
 	return false;
+}
+
+/* When its first picture was, in the clock of the engine (0: not yet). */
+uint64_t ss_transparent_began(void)
+{
+	return now.started_at;
 }
 
 /* Asks it to end; it is over when ss_transparent_active says so. */

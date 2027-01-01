@@ -104,6 +104,13 @@ fn error<T>(spanish: &str, english: &str) -> Result<T, String> {
     Err(tr(spanish, english).to_string())
 }
 
+impl Remote {
+    /// The scenes changed: where their sources were says nothing of these.
+    pub(super) fn forget_hidden(&mut self) {
+        self.hidden.clear();
+    }
+}
+
 impl SharkStreamApp {
     /// Turns the control on and off, does what has been asked and tells how
     /// things are.
@@ -281,6 +288,12 @@ impl SharkStreamApp {
             }
             self.stop_stream();
             return Ok(());
+        }
+        if self.in_studio() {
+            return error(
+                "Estás en el modo Grabación: cambia a Directo para transmitir.",
+                "You are in the Recording mode: change to Stream to go live.",
+            );
         }
         if !self.live.is_off() {
             return error("El directo anterior todavía está terminando.", "The stream before is still ending.");

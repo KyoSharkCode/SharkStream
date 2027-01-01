@@ -35,6 +35,12 @@
 #define PENDING 256
 #define SOUND_BYTES 4 /* Stereo, 16 bits. */
 
+/* An encoded picture and how many times it is shown. */
+struct kept {
+	AVPacket *packet;
+	uint32_t times;
+};
+
 struct ss_mov {
 	AVFormatContext *file;
 	AVCodecContext *encoder;
@@ -53,6 +59,14 @@ struct ss_mov {
 	uint32_t repeats[PENDING];
 	/* Where the next one goes in the movie. */
 	int64_t position;
+
+	/* Encoded pictures kept until it is known where the movie begins (see
+	 * ss_mov_hold), and how many pictures are still to be left out. */
+	bool held;
+	struct kept *kept;
+	size_t kept_count;
+	size_t kept_room;
+	uint64_t skip;
 
 	int64_t sound_position;
 	/* The first error (of FFmpeg), or 0: nothing is written after it. */
@@ -157,7 +171,41 @@ static void write_packet(struct ss_mov *mov, AVPacket *packet, AVStream *stream,
 	av_packet_unref(packet);
 }
 
-/* Writes the pictures already encoded, each as many times as it was shown. */
+/* Writes an encoded picture as many times as it was shown. */
+static void write_picture(struct ss_mov *mov, const AVPacket *packet, uint32_t times)
+{
+	for (; times > 0 && !mov->error; times--) {
+		if (mov->skip) {
+			mov->skip--;
+			continue;
+		}
+		failed(mov, av_packet_ref(mov->copy, packet));
+		if (!mov->error)
+			write_packet(mov, mov->copy, mov->video, mov->position++, 1, mov->encoder->time_base);
+	}
+}
+
+static void keep_picture(struct ss_mov *mov, uint32_t times)
+{
+	if (mov->kept_count == mov->kept_room) {
+		size_t room = mov->kept_room ? mov->kept_room * 2 : 64;
+		struct kept *larger = realloc(mov->kept, room * sizeof(*larger));
+		if (!larger) {
+			failed(mov, AVERROR(ENOMEM));
+			return;
+		}
+		mov->kept = larger;
+		mov->kept_room = room;
+	}
+	AVPacket *packet = av_packet_clone(mov->packet);
+	if (!packet) {
+		failed(mov, AVERROR(ENOMEM));
+		return;
+	}
+	mov->kept[mov->kept_count++] = (struct kept){packet, times};
+}
+
+/* Writes the pictures already encoded, or keeps them for later. */
 static void write_encoded(struct ss_mov *mov)
 {
 	while (!mov->error) {
@@ -170,11 +218,10 @@ static void write_encoded(struct ss_mov *mov)
 		}
 		uint32_t times = 1 + mov->repeats[mov->encoded % PENDING];
 		mov->encoded++;
-		while (times-- > 0 && !mov->error) {
-			failed(mov, av_packet_ref(mov->copy, mov->packet));
-			if (!mov->error)
-				write_packet(mov, mov->copy, mov->video, mov->position++, 1, mov->encoder->time_base);
-		}
+		if (mov->held)
+			keep_picture(mov, times);
+		else
+			write_picture(mov, mov->packet, times);
 		av_packet_unref(mov->packet);
 	}
 }
@@ -289,6 +336,9 @@ static void release(struct ss_mov *mov)
 	av_packet_free(&mov->packet);
 	av_packet_free(&mov->copy);
 	av_buffer_pool_uninit(&mov->pictures);
+	for (size_t i = 0; i < mov->kept_count; i++)
+		av_packet_free(&mov->kept[i].packet);
+	free(mov->kept);
 	free(mov);
 }
 
@@ -358,6 +408,24 @@ bool ss_mov_repeat(struct ss_mov *mov)
 	return !mov->error;
 }
 
+void ss_mov_hold(struct ss_mov *mov)
+{
+	mov->held = true;
+}
+
+void ss_mov_begin(struct ss_mov *mov, uint64_t skip)
+{
+	if (!mov->held)
+		return;
+	mov->held = false;
+	mov->skip = skip;
+	for (size_t i = 0; i < mov->kept_count; i++) {
+		write_picture(mov, mov->kept[i].packet, mov->kept[i].times);
+		av_packet_free(&mov->kept[i].packet);
+	}
+	mov->kept_count = 0;
+}
+
 bool ss_mov_sound(struct ss_mov *mov, const uint8_t *samples, uint32_t count)
 {
 	AVPacket *packet = av_packet_alloc();
@@ -376,6 +444,7 @@ bool ss_mov_sound(struct ss_mov *mov, const uint8_t *samples, uint32_t count)
 
 int ss_mov_close(struct ss_mov *mov)
 {
+	ss_mov_begin(mov, 0);
 	if (!mov->error) {
 		failed(mov, avcodec_send_frame(mov->encoder, NULL));
 		write_encoded(mov);

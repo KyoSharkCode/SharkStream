@@ -12,6 +12,7 @@
 mod groups;
 
 use std::ops::Range;
+use std::path::PathBuf;
 
 use serde_json::Value;
 
@@ -43,8 +44,8 @@ pub struct Stage {
     built: Vec<Built>,
     /// There are changes not yet saved.
     unsaved: bool,
-    /// Whether changes are saved at all (not in the test of the engine).
-    keep: bool,
+    /// Where the changes are saved (nowhere in the test of the engine).
+    file: Option<PathBuf>,
 }
 
 impl BuiltSource {
@@ -56,6 +57,27 @@ impl BuiltSource {
     /// Its sources, for another layer to show them too.
     fn sources(&self) -> Option<Sources> {
         self.source.map(|main| (main, self.vertical))
+    }
+}
+
+/// The source of the current scene that is recorded apart.
+pub struct Apart {
+    pub index: usize,
+    pub name: String,
+}
+
+impl Apart {
+    pub fn shown(&self, stage: &Stage, canvas: Canvas) -> bool {
+        stage.shown(self.index, canvas)
+    }
+
+    pub fn hide(&self, stage: &mut Stage, engine: &Engine, canvas: Canvas) {
+        stage.set_visible(engine, self.index, canvas, false);
+    }
+
+    /// The size of its picture, if it has one now.
+    pub fn size(&self, stage: &Stage, engine: &Engine) -> Option<(u32, u32)> {
+        stage.source_size(engine, self.index, Canvas::Horizontal)
     }
 }
 
@@ -74,10 +96,11 @@ fn slot(canvas: Canvas) -> usize {
 }
 
 impl Stage {
-    /// Builds the scenes of `collection` and shows the current one.
-    pub fn build(engine: &Engine, collection: Collection) -> Stage {
+    /// Builds the scenes of `collection`, which is kept in `file`, and shows the
+    /// current one.
+    pub fn build(engine: &Engine, collection: Collection, file: Option<PathBuf>) -> Stage {
         let empty = Collection { scenes: Vec::new(), current: collection.current };
-        let mut stage = Stage { collection: empty, built: Vec::new(), unsaved: false, keep: true };
+        let mut stage = Stage { collection: empty, built: Vec::new(), unsaved: false, file };
         for scene in collection.scenes {
             stage.push_scene(engine, scene);
         }
@@ -126,15 +149,21 @@ impl Stage {
         self.select_scene(engine, first);
     }
 
+    /// The source of the current scene to record apart: the one called `name` or, if
+    /// it is not there, the avatar.
+    pub fn apart(&self, name: &str) -> Option<Apart> {
+        let layers = self.layers().iter().map(|layer| (layer.name.as_str(), layer.kind));
+        let index = crate::app::choose_apart(layers, name)?;
+        Some(Apart { index, name: self.layers()[index].name.clone() })
+    }
+
+    pub fn collection(&self) -> &Collection {
+        &self.collection
+    }
+
     /// The scenes, as a file to export.
     pub fn export(&self, links: bool) -> String {
         self.collection.export(links)
-    }
-
-    /// A stage whose changes are never saved: for trying things out.
-    pub fn without_saving(mut self) -> Stage {
-        self.keep = false;
-        self
     }
 
     /// Gives every scene back to the engine (before it shuts down).
@@ -150,8 +179,8 @@ impl Stage {
 
     /// Saves the changes, if there are any.
     pub fn save(&mut self) {
-        if self.unsaved && self.keep {
-            self.collection.save();
+        if let (true, Some(file)) = (self.unsaved, &self.file) {
+            self.collection.save(file);
             self.unsaved = false;
         }
     }
@@ -703,11 +732,17 @@ impl Stage {
         folder: &std::path::Path,
         size: (u32, u32),
         half: bool,
+        follow: bool,
     ) -> Result<std::path::PathBuf, crate::engine::RecordingError> {
         match self.source(index) {
-            Some(source) => engine.start_transparent(source, folder, size, half),
+            Some(source) => engine.start_transparent(source, folder, size, half, follow),
             None => Err(crate::engine::RecordingError::NotStarted(None)),
         }
+    }
+
+    /// A photo of a source alone, without background (see [`Engine::photo`]).
+    pub fn photo(&self, engine: &Engine, index: usize, size: (u32, u32)) -> Option<Vec<u8>> {
+        engine.photo(self.source(index)?, size)
     }
 
     /// The options a source offers for one of its settings.

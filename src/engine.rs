@@ -419,9 +419,16 @@ mod bridge {
             canvas: c_int,
             width: u32,
             height: u32,
+            tracks: bool,
+            all_name: *const c_char,
+            microphone_name: *const c_char,
+            desktop_name: *const c_char,
             path: *mut c_char,
             path_size: usize,
         ) -> c_int;
+        pub fn ss_recording_began() -> u64;
+        pub fn ss_file_name(name: *const c_char, extension: *const c_char, out: *mut c_char, size: usize);
+        pub fn ss_photo(source: *mut c_void, width: u32, height: u32, out: *mut u8, size: usize) -> bool;
         pub fn ss_recording_stop();
         pub fn ss_recording_active() -> bool;
         pub fn ss_recording_result(error: *mut *const c_char) -> c_int;
@@ -432,10 +439,13 @@ mod bridge {
             width: u32,
             height: u32,
             divisor: u32,
+            follow: bool,
             path: *mut c_char,
             path_size: usize,
         ) -> bool;
         pub fn ss_transparent_stop();
+        pub fn ss_transparent_began() -> u64;
+        pub fn ss_movie_tracks(path: *const c_char) -> c_int;
         pub fn ss_movie_look(
             path: *const c_char,
             wanted: u32,
@@ -957,12 +967,14 @@ impl Engine {
     }
 
     /// Starts recording `canvas` at `resolution` into `folder` (created if
-    /// missing). Returns the file.
+    /// missing). With `tracks`, the microphone and the sound of the computer also
+    /// go apart, each in its own track. Returns the file.
     pub fn start_recording(
         &self,
         folder: &std::path::Path,
         canvas: Canvas,
         resolution: Resolution,
+        tracks: bool,
     ) -> Result<std::path::PathBuf, RecordingError> {
         use std::ffi::{c_char, CStr, CString};
 
@@ -974,6 +986,8 @@ impl Engine {
             .map_err(|_| RecordingError::Folder(folder.display().to_string()))?;
         let mut path = vec![0 as c_char; 2048];
         let (width, height) = resolution.size(canvas);
+        let names = [tr("Todo", "Everything"), Sound::Microphone.name(), Sound::Desktop.name()]
+            .map(|name| CString::new(name).unwrap_or_default());
         // SAFETY: the engine is running; `path` has the size given.
         let result = unsafe {
             bridge::ss_recording_start(
@@ -981,6 +995,10 @@ impl Engine {
                 canvas.index(),
                 width,
                 height,
+                tracks,
+                names[0].as_ptr(),
+                names[1].as_ptr(),
+                names[2].as_ptr(),
                 path.as_mut_ptr(),
                 path.len(),
             )
@@ -1019,13 +1037,15 @@ impl Engine {
 
     /// Starts recording `source` alone, without background, into a .mov of
     /// `size` pixels in `folder` (created if missing); with `half`, half of the
-    /// pictures. Returns the file.
+    /// pictures. With `follow`, a recording of a canvas starts right after and
+    /// both begin with the same picture. Returns the file.
     pub fn start_transparent(
         &self,
         source: SourceHandle,
         folder: &std::path::Path,
         size: (u32, u32),
         half: bool,
+        follow: bool,
     ) -> Result<std::path::PathBuf, RecordingError> {
         use std::ffi::{c_char, CStr, CString};
 
@@ -1046,6 +1066,7 @@ impl Engine {
                 size.0,
                 size.1,
                 if half { 2 } else { 1 },
+                follow,
                 path.as_mut_ptr(),
                 path.len(),
             )
@@ -1064,6 +1085,44 @@ impl Engine {
         };
         log::info(&format!("Grabando sin fondo {}x{} en {}", size.0, size.1, file.display()));
         Ok(file)
+    }
+
+    /// A photo of `source` alone, without background: RGBA, 8 bits, with the colour
+    /// not multiplied by the opacity. `None` if it has no picture.
+    pub fn photo(&self, source: SourceHandle, (width, height): (u32, u32)) -> Option<Vec<u8>> {
+        let mut pixels = vec![0; width as usize * height as usize * 4];
+        // SAFETY: a source of this engine; `pixels` has the size given.
+        let done = unsafe { bridge::ss_photo(source.0, width, height, pixels.as_mut_ptr(), pixels.len()) };
+        done.then_some(pixels)
+    }
+
+    /// A name for a new file: `name`, the date and the time.
+    pub fn file_name(&self, name: &str, extension: &str) -> String {
+        use std::ffi::{c_char, CStr, CString};
+
+        let (name, extension) = (CString::new(name).unwrap_or_default(), CString::new(extension).unwrap_or_default());
+        let mut out = [0 as c_char; 256];
+        // SAFETY: the texts live during the call; the bridge writes a text ended in
+        // zero into `out`, which has the size given.
+        unsafe {
+            bridge::ss_file_name(name.as_ptr(), extension.as_ptr(), out.as_mut_ptr(), out.len());
+            CStr::from_ptr(out.as_ptr()).to_string_lossy().into_owned()
+        }
+    }
+
+    /// How much later the recording without background began than the one of the
+    /// canvas, in milliseconds, once both have begun.
+    pub fn transparent_delay(&self) -> Option<f64> {
+        // SAFETY: the engine is running.
+        let (other, this) = unsafe { (bridge::ss_recording_began(), bridge::ss_transparent_began()) };
+        (other != 0 && this != 0).then(|| (this as f64 - other as f64) / 1e6)
+    }
+
+    /// For the test of the engine: how many tracks of sound a file has.
+    pub fn tracks_of(&self, file: &std::path::Path) -> i32 {
+        let Ok(path) = std::ffi::CString::new(sharkstream::paths::for_engine(file)) else { return -1 };
+        // SAFETY: the text lives during the call.
+        unsafe { bridge::ss_movie_tracks(path.as_ptr()) }
     }
 
     /// Asks it to end; it is over when [`Engine::recording_transparent`] says so.
@@ -1341,6 +1400,7 @@ impl Engine {
         _folder: &std::path::Path,
         _canvas: Canvas,
         _resolution: Resolution,
+        _tracks: bool,
     ) -> Result<std::path::PathBuf, RecordingError> {
         Err(RecordingError::NoEncoder)
     }
@@ -1353,8 +1413,25 @@ impl Engine {
         _folder: &std::path::Path,
         _size: (u32, u32),
         _half: bool,
+        _follow: bool,
     ) -> Result<std::path::PathBuf, RecordingError> {
         Err(RecordingError::NotStarted(None))
+    }
+
+    pub fn photo(&self, _source: SourceHandle, _size: (u32, u32)) -> Option<Vec<u8>> {
+        None
+    }
+
+    pub fn file_name(&self, name: &str, extension: &str) -> String {
+        format!("{name}.{extension}")
+    }
+
+    pub fn transparent_delay(&self) -> Option<f64> {
+        None
+    }
+
+    pub fn tracks_of(&self, _file: &std::path::Path) -> i32 {
+        -1
     }
 
     pub fn stop_transparent(&self) {}

@@ -22,8 +22,8 @@ impl SharkStreamApp {
                 widgets::section(ui, tr("Mezclador", "Mixer"));
                 ui.label(small(
                     tr(
-                        "Las pistas y el VOD de Twitch llegan en un próximo paso.",
-                        "Tracks and the Twitch VOD are coming in a next step.",
+                        "En Ajustes puedes grabar cada sonido también en su pista.",
+                        "In Settings you can record each sound in its own track too.",
                     ),
                     theme::TEXTO_SECUNDARIO,
                 ));

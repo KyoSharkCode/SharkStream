@@ -14,6 +14,8 @@
 //! - `live.rs`: the stream and the Twitch account.
 //! - `stream_info.rs`: the title, the category and the tags.
 //! - `activity_panel.rs`: what happens in the channel.
+//! - `collections.rs`: the collections of scenes.
+//! - `studio.rs`: the two modes, and what the recording one shows.
 //! - `canvas_edit.rs`: choosing, moving and resizing sources on the previews.
 //! - `menus.rs`: the floating menus (adding a source, quick transformations).
 //! - `mixer.rs`: the mixer.
@@ -26,6 +28,7 @@
 mod about;
 mod activity_panel;
 mod canvas_edit;
+mod collections;
 mod group_panel;
 mod import_export;
 mod live;
@@ -35,6 +38,7 @@ mod remote;
 mod scenes_panel;
 mod settings_page;
 mod stream_info;
+mod studio;
 mod transparent;
 mod updates;
 mod web_panel;
@@ -46,6 +50,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, pos2, vec2, Align, Color32, Layout, Rect, RichText, Stroke, StrokeKind, Ui};
 
+use sharkstream::collections::Shelf;
 use sharkstream::i18n::{language, set_language, tr, trf, Language};
 use sharkstream::scenes::{Canvas, Collection, Placement, Transform};
 use sharkstream::settings::Settings;
@@ -64,6 +69,8 @@ use remote::Remote;
 use scenes_panel::PanelState;
 use settings_page::Lists;
 use stream_info::StreamInfo;
+pub(crate) use studio::choose_apart;
+use studio::Disk;
 use transparent::Transparent;
 use updates::Updates;
 
@@ -161,6 +168,8 @@ pub struct SharkStreamApp {
     recording: Recording,
     /// The one of a source without background, apart from the other.
     transparent: Transparent,
+    /// Both began with the same button, and end with it.
+    together: bool,
     live: Live,
     notice: Option<Notice>,
     /// The window was asked to close during a recording or a stream: it closes
@@ -176,8 +185,15 @@ pub struct SharkStreamApp {
     /// then: a few seconds after, the log says how many lagged in between.
     scene_shown: usize,
     scene_change: Option<(Instant, Performance)>,
-    /// Where the recordings go (asked to Windows once).
+    /// Where the recordings and the photos go (asked to Windows once).
     recordings_dir: PathBuf,
+    photos_dir: PathBuf,
+    /// The collections of scenes, and the file of the one on the stage.
+    shelf: Shelf,
+    collection: String,
+    /// Something being asked about a collection.
+    dialog: Option<collections::Dialog>,
+    disk: Disk,
     /// A volume was changed and is saved once the mouse lets go.
     volume_unsaved: bool,
     /// A source being moved or resized on a preview.
@@ -204,10 +220,13 @@ impl SharkStreamApp {
         set_language(settings.language.language());
         let engine = Engine::start(settings.canvas_resolution());
         let transition_in_engine = settings.transition.clone();
+        let shelf = Shelf::load();
+        let collection = shelf.or_first(settings.collection());
         let stage = engine.as_ref().ok().map(|engine| {
             // The first time, one scene with the screen (the monitor chosen before scenes existed).
-            let collection = Collection::load().unwrap_or_else(|| Collection::first(&settings.monitor));
-            Stage::build(engine, collection)
+            let path = shelf.path(&collection);
+            let scenes = Collection::load(&path).unwrap_or_else(|| Collection::first(&settings.monitor));
+            Stage::build(engine, scenes, Some(path))
         });
         let scene_shown = stage.as_ref().map_or(0, Stage::current);
         let encoder = engine.as_ref().ok().and_then(|engine| {
@@ -242,6 +261,7 @@ impl SharkStreamApp {
             activity: ActivityList::default(),
             recording: Recording::Off,
             transparent: Transparent::default(),
+            together: false,
             live: Live::Off,
             notice: None,
             close_when_done: false,
@@ -252,6 +272,11 @@ impl SharkStreamApp {
             scene_shown,
             scene_change: None,
             recordings_dir: paths::recordings_dir(),
+            photos_dir: paths::photos_dir(),
+            shelf,
+            collection,
+            dialog: None,
+            disk: Disk::default(),
             volume_unsaved: false,
             drag: None,
             menu: None,
@@ -270,25 +295,63 @@ impl SharkStreamApp {
     }
 
     fn record_canvas(&self) -> Canvas {
-        if self.settings.record_vertical {
-            Canvas::Vertical
-        } else {
-            Canvas::Horizontal
-        }
+        self.settings.recording_canvas()
     }
 
     // ---- Recording ----
 
+    /// Starts recording the canvas; in the recording mode, with the avatar apart.
     fn start_recording(&mut self) {
-        let Ok(engine) = &self.engine else { return };
         self.notice = None;
-        match engine.start_recording(&self.recordings_dir, self.record_canvas(), self.settings.record_resolution) {
-            Ok(file) => self.recording = Recording::On { file, since: Instant::now() },
-            Err(error) => self.notice = Some(Notice::Failed(error.message())),
+        // One without background on its own goes on as it was.
+        let alone = matches!(self.transparent.recording, Recording::Off);
+        let apart = self.apart().filter(|_| alone);
+        if let Some(apart) = &apart {
+            if !self.start_transparent(apart.index, true) {
+                // Better to know now than after recording half an hour.
+                self.notice.get_or_insert_with(|| {
+                    Notice::Failed(trf(
+                        "«{}» no tiene imagen: abre su aplicación o apaga «Avatar aparte».",
+                        "“{}” has no picture: open its application or turn off “Avatar apart”.",
+                        &[&apart.name],
+                    ))
+                });
+                return;
+            }
+        }
+        let Ok(engine) = &self.engine else { return };
+        let (canvas, resolution) = (self.record_canvas(), self.settings.recording_resolution());
+        match engine.start_recording(&self.recordings_dir, canvas, resolution, self.settings.recording_tracks()) {
+            Ok(file) => {
+                self.recording = Recording::On { file, since: Instant::now() };
+                self.together = apart.is_some();
+            }
+            Err(error) => {
+                let message = error.message();
+                if apart.is_some() {
+                    self.discard_transparent();
+                }
+                self.notice = Some(Notice::Failed(message));
+            }
+        }
+    }
+
+    /// A file was saved: it is told, unless there is something worse to tell.
+    fn saved(&mut self, file: PathBuf) {
+        self.disk.changed();
+        if !matches!(self.notice, Some(Notice::Failed(_))) {
+            self.notice = Some(Notice::Saved(file));
         }
     }
 
     fn stop_recording(&mut self) {
+        // What began together ends together.
+        if std::mem::take(&mut self.together) {
+            if let Some(delay) = self.engine.as_ref().ok().and_then(Engine::transparent_delay) {
+                log::info(&format!("El avatar aparte empezó a {delay:.1} ms del lienzo"));
+            }
+            self.stop_transparent();
+        }
         let Ok(engine) = &self.engine else { return };
         if let Recording::On { file, .. } = std::mem::replace(&mut self.recording, Recording::Off) {
             engine.stop_recording();
@@ -306,13 +369,17 @@ impl SharkStreamApp {
             Recording::On { file, .. } | Recording::Saving { file } => file,
             Recording::Off => return,
         };
-        self.notice = Some(match engine.recording_end() {
+        match engine.recording_end() {
             Ok(()) => {
                 log::info(&format!("Grabación guardada: {}", file.display()));
-                Notice::Saved(file)
+                self.saved(file);
             }
-            Err(error) => Notice::Failed(error.message()),
-        });
+            Err(error) => self.notice = Some(Notice::Failed(error.message())),
+        }
+        // If it stopped by itself, the other one does not go on alone.
+        if std::mem::take(&mut self.together) {
+            self.stop_transparent();
+        }
     }
 
     // ---- Closing ----
@@ -399,8 +466,13 @@ impl SharkStreamApp {
             ui.spacing_mut().item_spacing.x = 10.0;
             ui.label(RichText::new("SharkStream").font(theme::bold(theme::TAM_TITULO)).color(theme::TEXTO));
             ui.label(small(VERSION, theme::TEXTO_SECUNDARIO));
+            ui.add_space(8.0);
+            self.mode_tabs(ui);
             if self.engine.is_err() {
                 ui.label(small(tr("Motor detenido", "Engine stopped"), theme::ERROR));
+            }
+            if self.in_studio() {
+                return;
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let (dot, text) = match (self.login(), &self.account) {
@@ -443,10 +515,16 @@ impl SharkStreamApp {
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
-                self.live_controls(ui);
+                if !self.in_studio() {
+                    self.live_controls(ui);
+                }
                 self.record_controls(ui);
-                self.transparent_controls(ui);
-                self.virtual_camera(ui);
+                if !self.together {
+                    self.transparent_controls(ui);
+                }
+                if !self.in_studio() {
+                    self.virtual_camera(ui);
+                }
                 self.performance_box(ui);
             });
         });
@@ -531,7 +609,7 @@ impl SharkStreamApp {
             let response =
                 ui.add_enabled(idle, |ui: &mut Ui| widgets::letter_toggle(ui, canvas.letter(), chosen, &hint));
             if response.clicked() && idle {
-                self.settings.record_vertical = canvas == Canvas::Vertical;
+                self.settings.set_recording_canvas(canvas);
                 self.settings.save();
             }
         }
@@ -542,7 +620,8 @@ impl SharkStreamApp {
                     "Records MP4 into the folder {}",
                     &[&self.recordings_dir.display().to_string()],
                 );
-                if widgets::button(ui, tr("Grabar", "Record"), ButtonKind::Plain, ready).on_hover_text(hint).clicked() {
+                let kind = if self.in_studio() { ButtonKind::Primary } else { ButtonKind::Plain };
+                if widgets::button(ui, tr("Grabar", "Record"), kind, ready).on_hover_text(hint).clicked() {
                     self.start_recording();
                 }
             }
@@ -605,7 +684,11 @@ impl SharkStreamApp {
         let mut mixer_ui = ui.new_child(egui::UiBuilder::new().max_rect(mixer_rect));
         self.mixer(&mut mixer_ui);
         let mut activity_ui = ui.new_child(egui::UiBuilder::new().max_rect(activity_rect));
-        self.activity(&mut activity_ui);
+        if self.in_studio() {
+            self.saved_files(&mut activity_ui);
+        } else {
+            self.activity(&mut activity_ui);
+        }
     }
 
     /// The name of a canvas, its size and whether it is live.
@@ -828,6 +911,7 @@ impl eframe::App for SharkStreamApp {
         self.follow_channel();
         self.follow_recording();
         self.follow_transparent();
+        self.follow_photo();
         self.follow_stream();
         self.follow_remote(ctx);
         self.follow_update(ctx);
@@ -853,7 +937,7 @@ impl eframe::App for SharkStreamApp {
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        if self.page == Page::Preview && self.imported.is_none() {
+        if self.page == Page::Preview && self.imported.is_none() && self.dialog.is_none() {
             self.shortcuts(&ctx);
         }
 
@@ -894,6 +978,7 @@ impl eframe::App for SharkStreamApp {
             });
         self.show_menu(&ctx);
         self.import_report(&ctx);
+        self.collection_dialog(&ctx);
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {

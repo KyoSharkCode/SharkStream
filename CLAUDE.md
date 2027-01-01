@@ -76,7 +76,9 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
   como textura de egui (`src/app/mod.rs`, `paint_canvas`). Tamaño 0 × 0 = no leer.
 - Canales de salida del motor: 0 la imagen (la escena), 1 el sonido del equipo y 2 el
   micrófono (`wasapi_output_capture` / `wasapi_input_capture`, con el dispositivo de Ajustes).
-  Todo lo que suena va a la mezcla 0, la que oyen la grabación y el directo.
+  Todo lo que suena va a la mezcla 0, la que oyen la grabación y el directo; además, el micrófono va
+  solo en la 1 y el sonido del equipo (con lo que suene dentro de las escenas) en la 2. Con «Cada
+  sonido en su pista», la grabación lleva las tres (`recording_audio` en `puente.c`), con su nombre.
 - Codificador de video: el primero disponible de `obs_nvenc_h264_tex`, `h264_texture_amf`,
   `obs_qsv11_v2` y `obs_x264` (los de GPU solo se registran si la tarjeta está y funciona).
 - Grabación: salida `ffmpeg_muxer` (el proceso `obs-ffmpeg-mux`) en MP4 fragmentado, que
@@ -105,7 +107,22 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
   vista previa dibuja su lienzo (`obs_render_canvas_texture_src_color_only` para el
   vertical). La grabación toma el vídeo del lienzo elegido (`obs_canvas_get_video`); el
   directo, por ahora, solo el horizontal.
-- Escenas y fuentes: la descripción guardada es `src/scenes.rs` (`escenas.json`); el
+- Colecciones (`src/collections.rs`, `src/app/collections.rs`): cada una es un archivo de escenas; la de
+  siempre es `escenas.json` y las demás van en `colecciones\`, con sus nombres en `colecciones.json`. Los
+  ajustes recuerdan el archivo, que no cambia nunca. Cambiar de colección suelta el escenario entero y
+  monta otro (`show_collection`), nunca durante una grabación o un directo. Eliminar una aparta su
+  archivo, no lo borra.
+- Modos (`Mode` y `Studio` en `src/settings.rs`, `src/app/studio.rs`): Directo y Grabación, cada uno con
+  su colección, su resolución, su lienzo y sus pistas. Lo que depende del modo se lee y se cambia con
+  `recording_resolution`, `recording_canvas`, `recording_tracks` y `collection`, no con los campos. En
+  Grabación, los lienzos miden lo que la grabación y no se puede transmitir.
+- Lienzo y avatar a la vez: primero empieza el `.mov` (`follow`), que guarda en memoria sus primeras
+  imágenes ya codificadas; cuando se sabe cuándo fue la primera del otro video (`ss_recording_began`, de
+  su primer paquete), descarta las anteriores (`ss_mov_begin`). El motor no empieza el video hasta que
+  llega el sonido, así que no basta con pulsar los dos a la vez.
+- Fotos (`ss_photo` en `sin_fondo.c`, `src/photo.rs`): el mismo dibujo que el `.mov`, una vez, en el hilo
+  gráfico del motor, y un PNG que se escribe en otro hilo. Van a `Imágenes\SharkStream`.
+- Escenas y fuentes: la descripción guardada es `src/scenes.rs` (una colección); el
   escenario (`src/stage.rs`) las construye en el motor y aplica cada cambio a las dos
   cosas a la vez. Cada escena son dos escenas del motor, una en cada lienzo
   (`obs_canvas_scene_create`); cada fuente es una sola fuente privada
@@ -228,7 +245,7 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
 - `SharkStream.exe --probar-motor` arranca el motor sin ventana, monta una escena con una
   fuente de cada tipo (sin guardar nada), comparte una entre dos escenas, exporta e importa,
   comprueba dos páginas web en un grupo y el enlace propio del vertical, prueba el contorno y el brillo mirando los colores de la vista previa (la imagen queda en la
-  descarga `SharkStream-prueba-del-motor`), prepara un desvanecido, graba una figura sin fondo y mira sus colores en el archivo, graba tres segundos de cada lienzo (también en 2K, en 4K y reducido a 1080p) y falla si el archivo no
+  descarga `SharkStream-prueba-del-motor`), prepara un desvanecido, graba una figura sin fondo a la vez que el lienzo, mira sus colores en el archivo y que empiecen en la misma imagen, le hace una foto, cambia de colección, graba tres segundos de cada lienzo (también en 2K, en 4K y reducido a 1080p) y falla si el archivo no
   queda escrito o si el registro tiene algún error; lo ejecuta el
   flujo de GitHub (allí no hay GPU: graba con x264). Aquí (Linux) solo se puede comprobar
   con `cargo test` y `cargo check --target x86_64-pc-windows-gnu`.
@@ -239,7 +256,8 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
   etiquetas), `activity_panel.rs` (la actividad), `remote.rs` (el Stream Deck), `mixer.rs` (mezclador),
   `scenes_panel.rs` (escenas y fuentes a la izquierda, la fuente elegida a la derecha), con
   `web_panel.rs` (los enlaces de una fuente web) y `group_panel.rs` (los grupos),
-  `import_export.rs` (traer y guardar escenas), `transparent.rs` (grabar sin fondo),
+  `import_export.rs` (traer y guardar escenas), `transparent.rs` (grabar y fotografiar
+  sin fondo), `collections.rs` (las colecciones), `studio.rs` (los modos y lo propio de Grabación),
   `settings_page.rs` (Ajustes), `updates.rs` (el aviso de versión nueva) y `about.rs` («Acerca de», al final de los Ajustes; sin
   Ko-fi, que en la familia solo va en SharkTools y en las webs). Lo que sigue pasando con la ventana minimizada (el directo,
   la grabación, el cierre, la cuenta) va en `App::logic`, no en `App::ui`: minimizada, eframe
@@ -279,7 +297,7 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
   herramienta oficial y lo pone en `streamdeck\SharkStream.streamDeckPlugin`, que abre el botón
   «Instalar el plugin». El nombre «Stream Deck» sí aparece en la interfaz: es el aparato con el
   que se conecta. Kyo lo probó con el suyo antes de publicar la 0.1.4.
-- Pasos de la etapa 3 que faltan: mezclador con más sonidos, pistas 1–6 y VOD de Twitch.
+- Pasos de la etapa 3 que faltan: mezclador con más sonidos y VOD de Twitch.
 - Carpeta de datos: `%APPDATA%\KyoSumiVT\SharkStream` (`src/paths.rs`). `prepare_data_dir` la
   elige al arrancar, antes del registro y con una sola copia abierta: la primera vez copia la
   de las versiones anteriores a la 0.1.3 (`%APPDATA%\SharkStream`), que se queda como estaba.
@@ -341,6 +359,7 @@ Manda la familia: las reglas comunes están en las skills `sharktools-familia` y
 - 0.1.6: un enlace para cada lienzo en la misma fuente web y grupos de fuentes.
 - 0.1.7: grabar una fuente sin fondo, en 2K o 4K.
 - 0.1.8: grabación en 4K, y la grabación sin fondo a la resolución de Ajustes.
+- 0.1.9: colecciones de escenas, modo Grabación y fotos sin fondo.
 - Mientras se trabaja en la siguiente, la versión lleva `-dev` (por ejemplo
   `0.1.3-dev`); la compilación no deja publicar una versión `-dev`.
 

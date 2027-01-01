@@ -58,6 +58,12 @@ static void *log_param;
 #define SS_AUDIO_MICROPHONE 1
 #define SS_AUDIO_COUNT 2
 
+/* The mixes of the engine. The first one, with everything, is what the stream and
+ * the first track of the recordings have; the others, one sound each. */
+#define SS_MIX_ALL 0
+#define SS_MIX_MICROPHONE 1
+#define SS_MIX_DESKTOP 2
+
 struct audio {
 	obs_source_t *source;
 	obs_volmeter_t *meter;
@@ -73,7 +79,13 @@ static struct audio audio[SS_AUDIO_COUNT];
  * kept for the next ones. */
 static const char *video_encoder_id;
 static obs_encoder_t *recording_video;
-static obs_encoder_t *recording_audio;
+/* The sound: everything together and, if asked for, each one in its own track. */
+#define SS_TRACK_COUNT 3
+static obs_encoder_t *recording_audio[SS_TRACK_COUNT];
+/* How many tracks the encoders were made for. */
+static int recording_tracks;
+/* When its first picture was, in the clock of the engine (0: not yet). */
+static volatile uint64_t recording_began;
 static obs_output_t *recording;
 /* The code of the last stop of the recording (OBS_OUTPUT_…). */
 static volatile long recording_stop_code;
@@ -532,6 +544,8 @@ static obs_source_t *make_transition(int canvas, int kind, const char *stinger, 
 		obs_transition_set_size(transition, video.base_width, video.base_height);
 	obs_transition_set_alignment(transition, OBS_ALIGN_CENTER);
 	obs_transition_set_scale_type(transition, OBS_TRANSITION_SCALE_ASPECT);
+	/* What sounds inside (a camera, a stinger) is not the microphone. */
+	obs_source_set_audio_mixers(transition, 1 << SS_MIX_ALL | 1 << SS_MIX_DESKTOP);
 	return transition;
 }
 
@@ -847,6 +861,9 @@ static bool add_audio(int which, const char *type, const char *name, uint32_t ch
 	if (!entry->source)
 		return false;
 
+	obs_source_set_audio_mixers(entry->source, 1 << SS_MIX_ALL | 1 << (which == SS_AUDIO_MICROPHONE ? SS_MIX_MICROPHONE
+														      : SS_MIX_DESKTOP));
+
 	entry->meter = obs_volmeter_create(OBS_FADER_LOG);
 	obs_volmeter_attach_source(entry->meter, entry->source);
 	obs_volmeter_add_callback(entry->meter, on_levels, entry);
@@ -1021,7 +1038,20 @@ static void on_recording_stop(void *param, calldata_t *data)
 	os_atomic_set_long(&recording_stop_code, (long)calldata_int(data, "code"));
 }
 
-static bool prepare_recording(void)
+/* Notes when the first picture was, to check that what is recorded at the same
+ * time begins with it. */
+static void on_recording_packet(obs_output_t *output, struct encoder_packet *packet, struct encoder_packet_time *when,
+				void *param)
+{
+	(void)output;
+	(void)param;
+	if (!recording_began && packet->type == OBS_ENCODER_VIDEO && when)
+		recording_began = when->cts;
+}
+
+/* `names` are those of the tracks, which the editors show: the one of everything,
+ * the microphone and the computer. */
+static bool prepare_recording(const char *const names[SS_TRACK_COUNT])
 {
 	if (recording)
 		return true;
@@ -1036,22 +1066,28 @@ static bool prepare_recording(void)
 
 	settings = obs_data_create();
 	obs_data_set_int(settings, "bitrate", 192);
-	/* Mix 0: everything that sounds. */
-	recording_audio = obs_audio_encoder_create("ffmpeg_aac", "Grabación (audio)", settings, 0, NULL);
+	bool tracks_made = true;
+	for (int i = 0; i < recording_tracks; i++) {
+		recording_audio[i] = obs_audio_encoder_create("ffmpeg_aac", names[i], settings, SS_MIX_ALL + i, NULL);
+		tracks_made = tracks_made && recording_audio[i];
+	}
 	obs_data_release(settings);
 
 	/* The file is written by a process of its own (obs-ffmpeg-mux), and the
 	 * recording only counts as stopped once that process has closed it. */
 	recording = obs_output_create("ffmpeg_muxer", "Grabación", NULL, NULL);
-	if (!recording_video || !recording_audio || !recording) {
+	if (!recording_video || !tracks_made || !recording) {
 		/* Nothing half made is kept: the next recording starts afresh. */
 		release_recording();
 		return false;
 	}
 
-	obs_encoder_set_audio(recording_audio, obs_get_audio());
 	obs_output_set_video_encoder(recording, recording_video);
-	obs_output_set_audio_encoder(recording, recording_audio, 0);
+	for (int i = 0; i < recording_tracks; i++) {
+		obs_encoder_set_audio(recording_audio[i], obs_get_audio());
+		obs_output_set_audio_encoder(recording, recording_audio[i], (size_t)i);
+	}
+	obs_output_add_packet_callback(recording, on_recording_packet, NULL);
 	signal_handler_connect(obs_output_get_signal_handler(recording), "stop", on_recording_stop, NULL);
 	return true;
 }
@@ -1069,6 +1105,7 @@ static void release_recording(void)
 				obs_output_force_stop(recording);
 		}
 		signal_handler_disconnect(obs_output_get_signal_handler(recording), "stop", on_recording_stop, NULL);
+		obs_output_remove_packet_callback(recording, on_recording_packet, NULL);
 		obs_output_release(recording);
 		recording = NULL;
 	}
@@ -1076,17 +1113,21 @@ static void release_recording(void)
 		obs_encoder_release(recording_video);
 		recording_video = NULL;
 	}
-	if (recording_audio) {
-		obs_encoder_release(recording_audio);
-		recording_audio = NULL;
+	for (int i = 0; i < SS_TRACK_COUNT; i++) {
+		obs_encoder_release(recording_audio[i]);
+		recording_audio[i] = NULL;
 	}
 	video_encoder_id = NULL;
 }
 
 /* Starts recording the canvas `canvas`, as a video of `width` x `height`, into
- * the folder `folder` (forward slashes, already created). The path of the new
- * file is written to `path`. */
-int ss_recording_start(const char *folder, int canvas, uint32_t width, uint32_t height, char *path, size_t path_size)
+ * the folder `folder` (forward slashes, already created). With `tracks`, the
+ * microphone and the sound of the computer also go apart, each in its track; the
+ * three names are for the tracks. The path of the new file is written to
+ * `path`. */
+int ss_recording_start(const char *folder, int canvas, uint32_t width, uint32_t height, bool tracks,
+		       const char *all_name, const char *microphone_name, const char *desktop_name, char *path,
+		       size_t path_size)
 {
 	if (path && path_size)
 		path[0] = '\0';
@@ -1095,10 +1136,14 @@ int ss_recording_start(const char *folder, int canvas, uint32_t width, uint32_t 
 	if (recording && obs_output_active(recording))
 		return SS_OK;
 	struct picture wanted = {canvas, width, height};
-	if (!same_picture(&wanted, &recording_picture))
+	const char *const names[SS_TRACK_COUNT] = {all_name, microphone_name, desktop_name};
+	const int count = tracks ? SS_TRACK_COUNT : 1;
+	if (!same_picture(&wanted, &recording_picture) || count != recording_tracks)
 		release_recording();
 	recording_picture = wanted;
-	if (!prepare_recording() || !give_picture(recording_video, &wanted))
+	recording_tracks = count;
+	recording_began = 0;
+	if (!prepare_recording(names) || !give_picture(recording_video, &wanted))
 		return SS_RECORDING_NO_OUTPUT;
 
 	char *name = os_generate_formatted_filename("mp4", true, "SharkStream %CCYY-%MM-%DD %hh-%mm-%ss");
@@ -1122,6 +1167,18 @@ int ss_recording_start(const char *folder, int canvas, uint32_t width, uint32_t 
 	return SS_OK;
 }
 
+/* When its first picture was, in the clock of the engine (0: not yet). */
+uint64_t ss_recording_began(void)
+{
+	return recording_began;
+}
+
+/* One is about to start: what is known of the one before is of no use. */
+void ss_recording_expect(void)
+{
+	recording_began = 0;
+}
+
 /* Asks the recording to end. It goes on until the file is closed: see
  * ss_recording_active. */
 void ss_recording_stop(void)
@@ -1143,6 +1200,15 @@ int ss_recording_result(const char **error)
 	if (error)
 		*error = recording ? obs_output_get_last_error(recording) : NULL;
 	return (int)os_atomic_load_long(&recording_stop_code);
+}
+
+/* A name for a new file, with the date and the time: `name` 2027-01-31
+ * 21-05-09.`extension`. */
+void ss_file_name(const char *name, const char *extension, char *out, size_t size)
+{
+	char *date = os_generate_formatted_filename(extension, true, "%CCYY-%MM-%DD %hh-%mm-%ss");
+	snprintf(out, size, "%s %s", name, date);
+	bfree(date);
 }
 
 /* ---- Live stream ---- */

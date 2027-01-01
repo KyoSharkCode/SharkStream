@@ -13,8 +13,8 @@ use serde_json::{json, Value};
 
 use crate::groups::Group;
 use crate::i18n::tr;
+use crate::log;
 use crate::pending::PendingPlace;
-use crate::{log, paths};
 
 /// The size of a new web page, in pixels: the one overlays are made for.
 pub const BROWSER_WIDTH: u32 = 1920;
@@ -502,10 +502,6 @@ pub struct Collection {
 }
 
 impl Collection {
-    fn file() -> std::path::PathBuf {
-        paths::data_dir().join("escenas.json")
-    }
-
     /// The first collection: one scene with the screen (`monitor`, the one
     /// chosen before scenes existed; empty, the first one).
     pub fn first(monitor: &str) -> Collection {
@@ -516,10 +512,15 @@ impl Collection {
         Collection { scenes: vec![Scene::new(tr("Escena", "Scene").to_string(), vec![screen])], current: 0 }
     }
 
-    /// The saved scenes, if there are any that can be read.
-    pub fn load() -> Option<Collection> {
-        let text = std::fs::read_to_string(Self::file()).ok()?;
-        Self::parse(&text)
+    /// The scenes saved in `file`, if there are any that can be read. A file that
+    /// cannot be is kept beside it, since the new scenes will take its place.
+    pub fn load(file: &std::path::Path) -> Option<Collection> {
+        let text = std::fs::read_to_string(file).ok()?;
+        let read = Self::parse(&text);
+        if read.is_none() {
+            let _ = std::fs::copy(file, file.with_extension("ilegible.txt"));
+        }
+        read
     }
 
     fn parse(text: &str) -> Option<Collection> {
@@ -580,21 +581,19 @@ impl Collection {
         serde_json::to_string_pretty(&file).unwrap_or_default()
     }
 
-    pub fn save(&self) {
-        let file = Self::file();
-        let result = (|| {
-            if let Some(folder) = file.parent() {
-                std::fs::create_dir_all(folder)?;
-            }
-            let text = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
-            // Written aside and then put in place, so a cut never leaves half a file.
-            let temporary = file.with_extension("json.tmp");
-            std::fs::write(&temporary, text)?;
-            std::fs::rename(&temporary, &file)
-        })();
+    pub fn save(&self, file: &std::path::Path) {
+        let result = serde_json::to_string_pretty(self)
+            .map_err(std::io::Error::other)
+            .and_then(|text| crate::collections::write_whole(file, &text));
         if let Err(error) = result {
             log::warning(&format!("No se pudieron guardar las escenas: {error}"));
         }
+    }
+
+    /// A copy of `scene` after the ones there are.
+    pub fn take(&mut self, scene: Scene) {
+        let scenes = crate::import::joined(self, vec![scene]);
+        self.scenes.extend(scenes);
     }
 }
 

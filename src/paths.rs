@@ -127,18 +127,34 @@ pub fn recordings_dir() -> PathBuf {
     videos_dir().unwrap_or_else(data_dir).join("SharkStream")
 }
 
+/// Where the photos go: the same, inside the Pictures folder.
+pub fn photos_dir() -> PathBuf {
+    pictures_dir().unwrap_or_else(data_dir).join("SharkStream")
+}
+
 #[cfg(windows)]
 fn videos_dir() -> Option<PathBuf> {
+    known_folder(&windows_sys::Win32::UI::Shell::FOLDERID_Videos)
+}
+
+#[cfg(windows)]
+fn pictures_dir() -> Option<PathBuf> {
+    known_folder(&windows_sys::Win32::UI::Shell::FOLDERID_Pictures)
+}
+
+/// One of the folders of the user, wherever Windows has it.
+#[cfg(windows)]
+fn known_folder(id: &windows_sys::core::GUID) -> Option<PathBuf> {
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt;
 
     use windows_sys::Win32::System::Com::CoTaskMemFree;
-    use windows_sys::Win32::UI::Shell::{FOLDERID_Videos, SHGetKnownFolderPath};
+    use windows_sys::Win32::UI::Shell::SHGetKnownFolderPath;
 
     let mut text: *mut u16 = std::ptr::null_mut();
     // SAFETY: Windows writes a text ended in zero to `text`, which is freed
     // below whatever the result.
-    let result = unsafe { SHGetKnownFolderPath(&FOLDERID_Videos, 0, std::ptr::null_mut(), &mut text) };
+    let result = unsafe { SHGetKnownFolderPath(id, 0, std::ptr::null_mut(), &mut text) };
     let folder = (result == 0 && !text.is_null()).then(|| {
         // SAFETY: on success `text` is a valid text ended in zero.
         let length = (0..).take_while(|&i| unsafe { *text.add(i) } != 0).count();
@@ -154,6 +170,40 @@ fn videos_dir() -> Option<PathBuf> {
 #[cfg(not(windows))]
 fn videos_dir() -> Option<PathBuf> {
     std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Videos"))
+}
+
+#[cfg(not(windows))]
+fn pictures_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Pictures"))
+}
+
+/// The bytes free for the user in the disk of `folder`, which may not exist yet.
+pub fn free_space(folder: &Path) -> Option<u64> {
+    let existing = folder.ancestors().find(|folder| folder.is_dir())?;
+    free_space_of(existing)
+}
+
+#[cfg(windows)]
+fn free_space_of(folder: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+
+    let wide: Vec<u16> = folder.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let mut free = 0;
+    // SAFETY: the text ends in zero; the two places not wanted may be null.
+    let done = unsafe {
+        windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
+            wide.as_ptr(),
+            &mut free,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    (done != 0).then_some(free)
+}
+
+#[cfg(not(windows))]
+fn free_space_of(_folder: &Path) -> Option<u64> {
+    None
 }
 
 /// The folder that holds `bin`, `core` and `data`, given the executable inside
@@ -252,6 +302,8 @@ mod tests {
     #[test]
     fn recordings_go_in_their_own_folder() {
         assert!(recordings_dir().ends_with("SharkStream"));
+        assert!(photos_dir().ends_with("SharkStream"));
+        assert_ne!(recordings_dir(), photos_dir());
     }
 
     #[test]

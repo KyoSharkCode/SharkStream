@@ -109,6 +109,48 @@ pub struct Settings {
     /// The recordings of one source without background keep half of the pictures
     /// (30 a second). Their size is that of the recordings.
     pub transparent_half: bool,
+    /// The recordings made while streaming also carry each sound in its own track.
+    pub record_tracks: bool,
+    pub mode: Mode,
+    /// The collection of scenes of each mode: its file (see [`crate::collections`]).
+    /// Empty, none yet.
+    pub stream_collection: String,
+    pub studio_collection: String,
+    /// How the recording mode records (none until it is used the first time).
+    pub studio: Option<Studio>,
+}
+
+/// What the program is being used for: each mode has its scenes, its way of
+/// recording and its window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Mode {
+    /// To record videos that will be edited.
+    #[serde(rename = "grabacion")]
+    Studio,
+    /// To stream (and record meanwhile). Also for one this version does not have.
+    #[default]
+    #[serde(rename = "directo", other)]
+    Stream,
+}
+
+/// How the recording mode records.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Studio {
+    pub resolution: Resolution,
+    pub vertical: bool,
+    /// Each sound also in its own track.
+    pub tracks: bool,
+    /// A source also apart, without background, at the same time.
+    pub apart: bool,
+    /// Its name; empty, the avatar of the scene.
+    pub source: String,
+}
+
+impl Default for Studio {
+    fn default() -> Self {
+        Studio { resolution: Resolution::FullHd, vertical: false, tracks: true, apart: true, source: String::new() }
+    }
 }
 
 /// How a scene gives way to the next one.
@@ -172,14 +214,99 @@ impl Default for Settings {
             transition: Transition::default(),
             stream_deck: false,
             transparent_half: false,
+            record_tracks: false,
+            mode: Mode::Stream,
+            stream_collection: String::new(),
+            studio_collection: String::new(),
+            studio: None,
         }
     }
 }
 
 impl Settings {
+    /// The recording mode, if it is the one in use.
+    pub fn studio(&self) -> Option<&Studio> {
+        self.studio.as_ref().filter(|_| self.mode == Mode::Studio)
+    }
+
+    fn studio_mut(&mut self) -> Option<&mut Studio> {
+        let mode = self.mode;
+        self.studio.as_mut().filter(|_| mode == Mode::Studio)
+    }
+
+    /// The resolution of the recordings in the mode in use.
+    pub fn recording_resolution(&self) -> Resolution {
+        self.studio().map_or(self.record_resolution, |studio| studio.resolution)
+    }
+
+    pub fn set_recording_resolution(&mut self, resolution: Resolution) {
+        match self.studio_mut() {
+            Some(studio) => studio.resolution = resolution,
+            None => self.record_resolution = resolution,
+        }
+    }
+
+    /// The canvas they record.
+    pub fn recording_canvas(&self) -> Canvas {
+        if self.studio().map_or(self.record_vertical, |studio| studio.vertical) {
+            Canvas::Vertical
+        } else {
+            Canvas::Horizontal
+        }
+    }
+
+    pub fn set_recording_canvas(&mut self, canvas: Canvas) {
+        let vertical = canvas == Canvas::Vertical;
+        match self.studio_mut() {
+            Some(studio) => studio.vertical = vertical,
+            None => self.record_vertical = vertical,
+        }
+    }
+
+    /// Whether they carry each sound in its own track.
+    pub fn recording_tracks(&self) -> bool {
+        self.studio().map_or(self.record_tracks, |studio| studio.tracks)
+    }
+
+    pub fn set_recording_tracks(&mut self, tracks: bool) {
+        match self.studio_mut() {
+            Some(studio) => studio.tracks = tracks,
+            None => self.record_tracks = tracks,
+        }
+    }
+
+    /// Changes the mode. The first time, the recording one starts with the
+    /// resolution and the canvas of the other.
+    pub fn enter(&mut self, mode: Mode) {
+        if mode == Mode::Studio && self.studio.is_none() {
+            let (resolution, vertical) = (self.record_resolution, self.record_vertical);
+            self.studio = Some(Studio { resolution, vertical, ..Studio::default() });
+        }
+        self.mode = mode;
+    }
+
+    /// The collection of the mode in use.
+    pub fn collection(&self) -> &str {
+        match self.mode {
+            Mode::Stream => &self.stream_collection,
+            Mode::Studio => &self.studio_collection,
+        }
+    }
+
+    pub fn set_collection(&mut self, file: &str) {
+        match self.mode {
+            Mode::Stream => self.stream_collection = file.to_string(),
+            Mode::Studio => self.studio_collection = file.to_string(),
+        }
+    }
+
     /// The size the canvases need: the larger of the recording and the stream.
-    /// The other one, if smaller, is scaled down from it.
+    /// The other one, if smaller, is scaled down from it. In the recording mode
+    /// there is no stream.
     pub fn canvas_resolution(&self) -> Resolution {
+        if let Some(studio) = self.studio() {
+            return studio.resolution;
+        }
         let (record, stream) = (self.record_resolution, self.stream_resolution);
         if record.size(Canvas::Horizontal) >= stream.size(Canvas::Horizontal) {
             record
@@ -206,6 +333,9 @@ impl Settings {
             log::warning(&format!("Ajustes ilegibles, se usan los de siempre: {error}"));
             Settings::default()
         });
+        if settings.mode == Mode::Studio {
+            settings.enter(Mode::Studio);
+        }
         // The streams do not go in 4K.
         if settings.stream_resolution == Resolution::FourK {
             settings.stream_resolution = Resolution::FullHd;
@@ -298,6 +428,37 @@ mod tests {
         // The size it had of its own in the 0.1.7 is no longer looked at.
         let settings = Settings::parse(r#"{"transparent_size": "original", "record_resolution": "1440p"}"#);
         assert_eq!(settings.record_resolution, Resolution::TwoK);
+    }
+
+    #[test]
+    fn each_mode_records_in_its_own_way() {
+        let mut settings = Settings::parse(r#"{"record_resolution": "1440p", "stream_collection": "escenas.json"}"#);
+        assert_eq!((settings.mode, settings.studio()), (Mode::Stream, None));
+        assert!(!settings.recording_tracks());
+
+        // It begins as the other one records, with its sounds apart.
+        settings.enter(Mode::Studio);
+        assert_eq!(settings.recording_resolution(), Resolution::TwoK);
+        assert!(settings.recording_tracks() && settings.studio().unwrap().apart);
+        assert_eq!(settings.collection(), "");
+        settings.set_collection("colecciones/1.json");
+        settings.set_recording_resolution(Resolution::FourK);
+        settings.set_recording_canvas(Canvas::Vertical);
+        assert_eq!(settings.canvas_resolution(), Resolution::FourK);
+
+        // And what is changed there does not touch the other one.
+        settings.enter(Mode::Stream);
+        assert_eq!(settings.recording_resolution(), Resolution::TwoK);
+        assert_eq!(settings.recording_canvas(), Canvas::Horizontal);
+        assert_eq!((settings.canvas_resolution(), settings.collection()), (Resolution::TwoK, "escenas.json"));
+        settings.enter(Mode::Studio);
+        let read = Settings::parse(&serde_json::to_string(&settings).unwrap());
+        assert_eq!(read, settings);
+        assert_eq!(read.recording_canvas(), Canvas::Vertical);
+
+        // Of a later version, or cut short.
+        assert_eq!(Settings::parse(r#"{"mode": "podcast"}"#).mode, Mode::Stream);
+        assert!(Settings::parse(r#"{"mode": "grabacion"}"#).studio().is_some());
     }
 
     #[test]

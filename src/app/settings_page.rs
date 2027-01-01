@@ -37,6 +37,7 @@ pub struct Lists {
 enum Change {
     Device(Sound, String),
     Bitrate(u32),
+    Tracks(bool),
     RecordResolution(Resolution),
     StreamResolution(Resolution),
     Transition(Transition),
@@ -107,10 +108,11 @@ impl SharkStreamApp {
                 }
             }
             Change::Bitrate(kbps) => self.settings.stream_bitrate = kbps,
+            Change::Tracks(tracks) => self.settings.set_recording_tracks(tracks),
             Change::RecordResolution(_) | Change::StreamResolution(_) => {
                 let mut settings = self.settings.clone();
                 match change {
-                    Change::RecordResolution(resolution) => settings.record_resolution = resolution,
+                    Change::RecordResolution(resolution) => settings.set_recording_resolution(resolution),
                     Change::StreamResolution(resolution) => settings.stream_resolution = resolution,
                     _ => {}
                 }
@@ -307,7 +309,7 @@ impl SharkStreamApp {
 
     fn recording_section(&self, ui: &mut Ui, changes: &mut Vec<Change>) {
         card(ui, tr("Grabación", "Recording"), |ui| {
-            if let Some(chosen) = self.resolution_row(ui, &RECORDING_SIZES, self.settings.record_resolution) {
+            if let Some(chosen) = self.resolution_row(ui, &RECORDING_SIZES, self.settings.recording_resolution()) {
                 changes.push(Change::RecordResolution(chosen));
             }
             ui.label(small(
@@ -317,7 +319,7 @@ impl SharkStreamApp {
                 ),
                 theme::TEXTO_SECUNDARIO,
             ));
-            if self.settings.record_resolution == Resolution::FourK {
+            if self.settings.recording_resolution() == Resolution::FourK {
                 ui.label(small(
                     tr(
                         "El 4K se nota si lo que grabas también llega en 4K (tu pantalla, el juego o tu avatar): lo que llega más pequeño solo se amplía. Los lienzos pasan a 4K también durante el directo, que se envía en su propia resolución.",
@@ -326,6 +328,35 @@ impl SharkStreamApp {
                     theme::TEXTO_SECUNDARIO,
                 ));
             }
+            ui.add_space(6.0);
+            let mut tracks = self.settings.recording_tracks();
+            ui.add_enabled_ui(!self.busy(), |ui| {
+                if widgets::switch(ui, tr("Cada sonido en su pista", "Each sound in its track"), &mut tracks).changed()
+                {
+                    changes.push(Change::Tracks(tracks));
+                }
+            });
+            ui.label(small(
+                tr(
+                    "Además de la pista con todo, el video lleva otra solo con tu micrófono y otra solo con el sonido del equipo, para editarlos por separado.",
+                    "Besides the track with everything, the video has one with only your microphone and one with only the sound of the computer, to edit them apart.",
+                ),
+                theme::TEXTO_SECUNDARIO,
+            ));
+            ui.label(small(
+                if self.in_studio() {
+                    tr(
+                        "Estos son los del modo Grabación. El modo Directo tiene los suyos.",
+                        "These are those of the Recording mode. The Stream mode has its own.",
+                    )
+                } else {
+                    tr(
+                        "Estos son los del modo Directo. El modo Grabación tiene los suyos.",
+                        "These are those of the Stream mode. The Recording mode has its own.",
+                    )
+                },
+                theme::TEXTO_SECUNDARIO,
+            ));
         });
     }
 
