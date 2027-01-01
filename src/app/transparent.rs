@@ -85,6 +85,10 @@ pub(super) struct Section<'a> {
     /// That of the recordings.
     pub(super) resolution: Resolution,
     pub(super) half: bool,
+    /// The button of the recordings does it too: this one is not the main one.
+    pub(super) studio: bool,
+    /// It is being recorded together with the canvas.
+    pub(super) together: bool,
     pub(super) request: &'a mut Request,
 }
 
@@ -194,10 +198,19 @@ impl Section<'_> {
                     tr("La fuente todavía no tiene imagen.", "The source has no picture yet.")
                 };
                 let text = tr("Grabar sin fondo", "Record without background");
-                let button = widgets::button(ui, text, ButtonKind::Primary, picture);
+                let kind = if self.studio { ButtonKind::Plain } else { ButtonKind::Primary };
+                let button = widgets::button(ui, text, kind, picture);
                 if button.on_hover_text(hint).clicked() && picture {
                     self.request.start = Some(index);
                 }
+            }
+            Recording::On { .. } if self.together => {
+                let text = trf(
+                    "Grabando «{}» junto con el lienzo.",
+                    "Recording “{}” together with the canvas.",
+                    &[&self.state.source],
+                );
+                ui.label(small(text, theme::TEXTO));
             }
             Recording::On { since, .. } => {
                 let text = trf("Detener {}", "Stop {}", &[&clock(since.elapsed())]);

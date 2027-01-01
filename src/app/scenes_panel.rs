@@ -198,6 +198,8 @@ impl SharkStreamApp {
             state: &self.transparent,
             resolution: self.settings.recording_resolution(),
             half: self.settings.transparent_half,
+            studio: self.settings.studio().is_some(),
+            together: self.together,
             request: &mut request,
         };
         panel_frame().show(ui, |ui| {

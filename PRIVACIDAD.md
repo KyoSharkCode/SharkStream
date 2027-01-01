@@ -48,9 +48,11 @@ propias políticas de privacidad. La de Twitch:
 
 ## Lo que se guarda en tu equipo
 
-- **Tus grabaciones**, en la carpeta `SharkStream` de tus videos.
+- **Tus grabaciones**, en la carpeta `SharkStream` de tus videos, y **tus fotos**, en la de tus
+  imágenes.
 - **Tus ajustes y tus escenas**, en la carpeta de datos de la app
-  (`%APPDATA%\KyoSumiVT\SharkStream`). Las escenas incluyen los enlaces de tus fuentes web.
+  (`%APPDATA%\KyoSumiVT\SharkStream`). Las escenas incluyen los enlaces de tus fuentes web. Las
+  colecciones que eliminas se quedan ahí, apartadas, hasta que las borres.
   Si las exportas, eliges si el archivo lleva esos enlaces; se guarda donde tú digas.
 - **Tu sesión de Twitch**, en la misma carpeta y cifrada con tu cuenta de Windows: no sirve
   en otro equipo ni en otra cuenta. Se borra al pulsar «Desconectar» en Ajustes. También

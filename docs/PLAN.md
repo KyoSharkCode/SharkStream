@@ -54,8 +54,13 @@ transparencia y sonido, con su tamaño original, en 2K o en 4K.
 
 Grabación en 4K, con la grabación sin fondo a la misma resolución.
 
-Lo siguiente, hablado con Kyo: colecciones de escenas y un modo «Grabación» (el juego y el avatar en
-archivos aparte con un solo botón, y los sonidos en pistas separadas).
+## La 0.1.9
+
+Colecciones de escenas, el modo «Grabación» (el lienzo y el avatar en archivos aparte con un solo
+botón, y los sonidos también en pistas separadas) y fotos sin fondo en PNG.
+
+Ideas que quedan para el modo Grabación: pausar, marcar momentos para encontrarlos al editar y grabar
+los dos lienzos a la vez.
 
 ## Más adelante
 

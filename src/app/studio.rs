@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use eframe::egui::{self, RichText, Ui};
 
-use sharkstream::i18n::{tr, trf};
+use sharkstream::i18n::{language, tr, trf, Language};
 use sharkstream::scenes::{Canvas, Collection, Kind};
 use sharkstream::settings::{transparent_gigabytes, Mode, Resolution};
 use sharkstream::{log, paths};
@@ -94,6 +94,27 @@ fn size_text(bytes: u64) -> String {
         format!("{} GB", decimal(megabytes / 1000.0, 1))
     } else {
         format!("{} MB", decimal(megabytes, if megabytes < 10.0 { 1 } else { 0 }))
+    }
+}
+
+/// What a saved file is, by its name, and when it was made. Another one that
+/// is there tells its name.
+fn described(name: &str) -> (&str, String) {
+    let (base, kind) = name.rsplit_once('.').unwrap_or((name, ""));
+    // `SharkStream … 2027-01-31 21-05-09`
+    let date = base.len().checked_sub(19).and_then(|at| base.get(at..)).filter(|_| base.starts_with("SharkStream"));
+    let parts: Option<Vec<&str>> = date.map(|date| date.split(['-', ' ']).collect());
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    match parts.as_deref() {
+        Some(&[_, month, day, hour, minute, second]) if [month, day, hour, minute, second].into_iter().all(digits) => {
+            let what = match kind {
+                "mov" => tr("Sin fondo", "No background"),
+                "png" => tr("Foto sin fondo", "Photo without background"),
+                _ => tr("Lienzo", "Canvas"),
+            };
+            (what, format!("{day}/{month} {hour}:{minute}:{second}"))
+        }
+        _ => (name, kind.to_uppercase()),
     }
 }
 
@@ -190,11 +211,16 @@ impl SharkStreamApp {
             ui.add_space(2.0);
             let canvas = self.settings.recording_canvas();
             let (width, height) = studio.resolution.size(canvas);
+            // It begins the sentence in English, and not in Spanish.
+            let canvas_name = match language() {
+                Language::Spanish => canvas.name().to_lowercase(),
+                Language::English => canvas.name().to_string(),
+            };
             ui.label(small(
                 trf(
                     "Lienzo {}, {} × {} a {} fps. La resolución se elige en Ajustes.",
                     "{} canvas, {} × {} at {} fps. The resolution is chosen in Settings.",
-                    &[&canvas.name().to_lowercase(), &width.to_string(), &height.to_string(), &FPS.to_string()],
+                    &[&canvas_name, &width.to_string(), &height.to_string(), &FPS.to_string()],
                 ),
                 theme::TEXTO_SECUNDARIO,
             ));
@@ -264,16 +290,17 @@ impl SharkStreamApp {
                     theme::TEXTO_SECUNDARIO,
                 ));
             }
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            egui::ScrollArea::vertical().id_salt("guardado").auto_shrink([false, false]).show(ui, |ui| {
                 for file in &self.disk.files {
-                    let text =
-                        RichText::new(&file.name).font(theme::body(theme::TAM_TEXTO_PEQUENO)).color(theme::TEXTO);
+                    let (kind, when) = described(&file.name);
+                    let text = RichText::new(kind).font(theme::body(theme::TAM_TEXTO)).color(theme::TEXTO);
                     let label = ui.add(egui::Label::new(text).truncate().sense(egui::Sense::click()));
                     let hint = tr("Mostrar en su carpeta", "Show in its folder");
+                    let hint = format!("{}\n{hint}", file.name);
                     if label.on_hover_text(hint).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                         show_in_folder(&file.path);
                     }
-                    ui.label(small(size_text(file.bytes), theme::TEXTO_SECUNDARIO));
+                    ui.label(small(format!("{when} · {}", size_text(file.bytes)), theme::TEXTO_SECUNDARIO));
                     ui.add_space(4.0);
                 }
             });
@@ -331,6 +358,15 @@ mod tests {
         assert_eq!(choose("Yo"), Some(2));
         assert_eq!(choose("Otro"), Some(2));
         assert_eq!(choose_apart(layers[..2].iter().copied(), ""), None);
+    }
+
+    #[test]
+    fn saved_files_are_told_by_what_they_are() {
+        assert_eq!(described("SharkStream 2027-01-31 21-05-09.mp4").1, "31/01 21:05:09");
+        assert_eq!(described("SharkStream sin fondo 2027-01-31 21-05-09.mov").1, "31/01 21:05:09");
+        // Of someone else, or renamed.
+        assert_eq!(described("Mi vídeo ñandú de prueba.mp4"), ("Mi vídeo ñandú de prueba.mp4", "MP4".into()));
+        assert_eq!(described("SharkStream.mp4").0, "SharkStream.mp4");
     }
 
     #[test]
