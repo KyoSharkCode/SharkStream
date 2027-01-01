@@ -6,7 +6,8 @@
  * It records two seconds of a square that moves over nothing, with sound, opens
  * the file again and checks its size, its length, its colours and its
  * transparency. With "cortar" it stops in the middle, as if the computer went
- * down, and checks that what was recorded can be opened. */
+ * down, and checks that what was recorded can be opened. With "saltar", it leaves
+ * out the first pictures, as when it begins with another recording. */
 
 #include "mov.h"
 
@@ -46,7 +47,9 @@ static void draw(uint8_t *bgra, int picture)
 	}
 }
 
-static void record(const char *path, int stop_at)
+/* With `skip`, the first pictures are kept until it is known that the movie begins
+ * that many later. */
+static void record(const char *path, int stop_at, int skip)
 {
 	const struct ss_mov_settings settings = {WIDTH, HEIGHT, 60, 1, 48000, 4};
 	int error = 0;
@@ -54,6 +57,8 @@ static void record(const char *path, int stop_at)
 	CHECK(mov);
 	uint8_t *bgra = malloc(WIDTH * HEIGHT * 4);
 	int16_t sound[800 * 2];
+	if (skip)
+		ss_mov_hold(mov);
 	for (int i = 0; i < PICTURES; i++) {
 		if (i == stop_at)
 			_exit(0);
@@ -64,8 +69,15 @@ static void record(const char *path, int stop_at)
 			draw(bgra, i);
 			CHECK(ss_mov_picture(mov, bgra, WIDTH * 4));
 		}
+		if (skip && i == 60)
+			ss_mov_begin(mov, (uint64_t)skip);
+		/* The sound begins with the first picture that stays. */
+		if (i < skip)
+			continue;
 		for (int s = 0; s < 800; s++)
 			sound[2 * s] = sound[2 * s + 1] = (int16_t)(8000 * sin((i * 800 + s) * 0.0576));
+		if (skip && i < 60)
+			continue;
 		CHECK(ss_mov_sound(mov, (const uint8_t *)sound, 800));
 	}
 	free(bgra);
@@ -90,8 +102,8 @@ static void near_to(const AVFrame *frame, int x, int y, const int wanted[4])
 	}
 }
 
-/* Returns the pictures found. */
-static int check(const char *path)
+/* Returns the pictures found; the first one is the number `skip`. */
+static int check(const char *path, int skip)
 {
 	/* Y, U, V (BT.709, 10 bits) and opacity. */
 	static const int orange[4] = {562, 298, 724, 1023}, blue[4] = {354, 825, 346, 514}, nothing[4] = {64, 512, 512, 0};
@@ -121,7 +133,8 @@ static int check(const char *path)
 		while (avcodec_receive_frame(decoder, frame) == 0) {
 			CHECK(frame->format == AV_PIX_FMT_YUVA444P10 || frame->format == AV_PIX_FMT_YUVA444P12);
 			/* The repeated ones are as the one before. */
-			int at = pictures % 4 == 3 ? pictures - 1 : pictures;
+			int number = pictures + skip;
+			int at = number % 4 == 3 ? number - 1 : number;
 			near_to(frame, at + 20, 150, orange);
 			near_to(frame, at + 80, 150, blue);
 			near_to(frame, 500, 300, nothing);
@@ -144,12 +157,16 @@ int main(int count, char **values)
 	av_log_set_level(AV_LOG_ERROR);
 	if (count > 2 && strcmp(values[2], "cortar") == 0) {
 		if (fork() == 0)
-			record(values[1], 100);
+			record(values[1], 100, 0);
 		wait(NULL);
-		CHECK(check(values[1]) >= 30);
+		CHECK(check(values[1], 0) >= 30);
+	} else if (count > 2 && strcmp(values[2], "saltar") == 0) {
+		/* 15 is shown by the one before it, which is also left out. */
+		record(values[1], -1, 15);
+		CHECK(check(values[1], 15) == PICTURES - 15);
 	} else {
-		record(values[1], -1);
-		CHECK(check(values[1]) == PICTURES);
+		record(values[1], -1, 0);
+		CHECK(check(values[1], 0) == PICTURES);
 	}
 	printf("correcto\n");
 	return 0;

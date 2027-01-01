@@ -106,7 +106,7 @@ fn test_engine() -> ExitCode {
     log::info(&format!("PRUEBA DEL MOTOR: en marcha, libobs {}", engine.version()));
     // One scene with a layer of each kind, built as the window does (without
     // saving anything).
-    let mut stage = stage::Stage::build(&engine, Collection::first("")).without_saving();
+    let mut stage = stage::Stage::build(&engine, Collection::first(""), None);
     for kind in Kind::ALL {
         if !engine.has_type(kind.engine_type()) {
             log::error(&format!("PRUEBA DEL MOTOR: falta el tipo de fuente {}", kind.engine_type()));
@@ -131,6 +131,13 @@ fn test_engine() -> ExitCode {
     if let Err(problem) = test_links(&engine, &mut stage) {
         log::error(&format!("PRUEBA DEL MOTOR: los enlaces fallaron ({problem})"));
     }
+    // Another collection and back, as when it is changed in the window.
+    let scenes = stage.collection().clone();
+    for collection in [Collection::first(""), scenes] {
+        stage.release(&engine);
+        stage = stage::Stage::build(&engine, collection, None);
+    }
+    log::info(&format!("PRUEBA DEL MOTOR: {} escenas tras cambiar de colección", stage.scenes().len()));
     engine.start_sound("", "");
     log::info(&format!(
         "PRUEBA DEL MOTOR: {} salidas de sonido, {} micrófonos",
@@ -277,15 +284,18 @@ fn test_transparent(engine: &engine::Engine, stage: &mut stage::Stage) -> Result
         let effects =
             Effects { stroke, stroke_size: Effects::LARGEST_STROKE, stroke_color: [0, 255, 0], ..Default::default() };
         stage.set_effects(engine, 0, effects);
-        engine
-            .start_recording(&folder, Canvas::Horizontal, Resolution::FullHd)
-            .map_err(|error| format!("a la vez que la normal: {}", error.message()))?;
         // Another shape than that of the figure, which goes whole in the middle.
         let (width, height) = resolution.around((64, 64));
-        let file =
-            stage.record_transparent(engine, 0, &folder, (width, height), half).map_err(|error| error.message())?;
+        // The first time as with the button of the recording mode: together.
+        let together = !half;
+        let file = stage
+            .record_transparent(engine, 0, &folder, (width, height), half, together)
+            .map_err(|error| error.message())?;
+        let whole = engine
+            .start_recording(&folder, Canvas::Horizontal, Resolution::FullHd, together)
+            .map_err(|error| format!("a la vez que la normal: {}", error.message()))?;
         std::thread::sleep(Duration::from_secs(2));
-        let late = engine.transparent_late();
+        let (late, delay) = (engine.transparent_late(), engine.transparent_delay());
         engine.stop_transparent();
         engine.stop_recording();
         let waiting = Instant::now();
@@ -296,6 +306,17 @@ fn test_transparent(engine: &engine::Engine, stage: &mut stage::Stage) -> Result
             std::thread::sleep(Duration::from_millis(20));
         }
         engine.transparent_end().map_err(|error| error.message())?;
+        if together {
+            let tracks = engine.tracks_of(&whole);
+            log::info(&format!("PRUEBA DEL MOTOR: juntas, {delay:?} ms entre las dos y {tracks} pistas de sonido"));
+            // The same picture: less than half of what one lasts.
+            if delay.is_none_or(|delay| delay.abs() > 9.0) {
+                return Err(format!("no empezaron en la misma imagen ({delay:?} ms)"));
+            }
+            if tracks != 3 {
+                return Err(format!("la grabación tiene {tracks} pistas de sonido y no 3"));
+            }
+        }
         // The middle of each half, just beside the figure, and what is left over.
         let scale = f64::from(height) / 64.0;
         let across = |x: f64| (width - height) / 2 + ((x + 0.5) * scale - 0.5) as u32;
@@ -322,10 +343,35 @@ fn test_transparent(engine: &engine::Engine, stage: &mut stage::Stage) -> Result
             return Err(format!("dura {video:.2} s de imagen y {sound:.2} s de sonido"));
         }
     }
+    stage.set_effects(engine, 0, Effects::default());
+    test_photo(engine, stage, &folder)?;
     let _ = std::fs::remove_dir_all(&folder);
     let _ = std::fs::remove_file(&picture);
     stage.select_scene(engine, 0);
     log::info("PRUEBA DEL MOTOR: grabación sin fondo correcta");
+    Ok(())
+}
+
+/// A photo of the figure of the current scene, hidden on both canvases.
+fn test_photo(engine: &engine::Engine, stage: &mut stage::Stage, folder: &std::path::Path) -> Result<(), String> {
+    for canvas in Canvas::BOTH {
+        stage.set_visible(engine, 0, canvas, false);
+    }
+    let size = Resolution::TwoK.around((64, 64));
+    let pixels = stage.photo(engine, 0, size).ok_or("la foto no salió")?;
+    let file = sharkstream::photo::free_file(folder, &engine.file_name("foto", "png"));
+    sharkstream::photo::save(&file, &pixels, size).map_err(|error| error.to_string())?;
+    let bytes = std::fs::metadata(&file).map(|data| data.len()).unwrap_or_default();
+    // The middle of each half and what is left over.
+    let wanted = [(1099, [240, 128, 32, 255]), (1459, [10, 90, 250, 128]), (20, [0, 0, 0, 0])];
+    for (x, colour) in wanted {
+        let start = (720 * size.0 as usize + x) * 4;
+        let found = &pixels[start..start + 4];
+        if found.iter().zip(colour).any(|(&found, wanted): (&u8, u8)| found.abs_diff(wanted) > 3) {
+            return Err(format!("la foto tiene {found:?} en {x} y no {colour:?}"));
+        }
+    }
+    log::info(&format!("PRUEBA DEL MOTOR: foto correcta, {bytes} bytes en {}", file.display()));
     Ok(())
 }
 
@@ -430,7 +476,7 @@ fn test_recording(engine: &engine::Engine, canvas: Canvas, resolution: Resolutio
 
     let folder = paths::data_dir().join("prueba-de-grabacion");
     let file = engine
-        .start_recording(&folder, canvas, resolution)
+        .start_recording(&folder, canvas, resolution, false)
         .map_err(|error| format!("{canvas:?}: {}", error.message()))?;
     std::thread::sleep(Duration::from_secs(3));
     engine.stop_recording();

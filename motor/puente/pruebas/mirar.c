@@ -72,3 +72,16 @@ done:
 	av_frame_free(&frame);
 	return found;
 }
+
+/* How many tracks of sound a file has; negative if it cannot be opened. */
+int ss_movie_tracks(const char *path)
+{
+	AVFormatContext *file = NULL;
+	if (avformat_open_input(&file, path, NULL, NULL) < 0)
+		return -1;
+	int count = avformat_find_stream_info(file, NULL) < 0 ? -1 : 0;
+	for (unsigned int i = 0; count >= 0 && i < file->nb_streams; i++)
+		count += file->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_AUDIO;
+	avformat_close_input(&file);
+	return count;
+}

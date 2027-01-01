@@ -6,7 +6,9 @@ use eframe::egui::{self, RichText, Ui};
 use sharkstream::i18n::{tr, trf};
 use sharkstream::import::{self, Imported, Remark};
 use sharkstream::log;
+use sharkstream::scenes::Collection;
 
+use super::menus::Command;
 use super::{small, Notice, SharkStreamApp};
 use crate::theme;
 use crate::widgets::{self, ButtonKind};
@@ -36,14 +38,25 @@ impl Report {
 }
 
 impl SharkStreamApp {
-    /// Asks for a file of scenes and adds them to the ones there are.
-    pub(super) fn import_scenes(&mut self) {
-        let Some(text) = pick_scenes() else { return };
+    /// The menu to bring scenes, opening at `at`.
+    pub(super) fn open_import_menu(&mut self, ctx: &egui::Context, at: egui::Pos2) {
+        let commands = vec![
+            (tr("A esta colección", "To this collection").to_string(), Command::Import(false), true),
+            (tr("A una colección nueva", "To a new collection").to_string(), Command::Import(true), true),
+        ];
+        let title = tr("Importar escenas de un archivo", "Import scenes from a file");
+        self.open_simple_menu(ctx, at, title, commands);
+    }
+
+    /// Asks for a file of scenes and adds them to the ones there are or, `apart`, to
+    /// a new collection with the name of the file.
+    pub(super) fn import_scenes(&mut self, apart: bool) {
+        let Some((name, text)) = pick_scenes() else { return };
         let result = text
             .map_err(|error| trf("No se pudo leer el archivo: {}", "The file could not be read: {}", &[&error]))
             .and_then(|text| import::read(&text).map_err(|error| error.message()));
         match result {
-            Ok(imported) => self.add_imported(imported),
+            Ok(imported) => self.add_imported(imported, apart.then_some(name.as_str())),
             Err(message) => {
                 log::warning("El archivo elegido no dio ninguna escena");
                 self.notice = Some(Notice::Failed(message));
@@ -51,8 +64,11 @@ impl SharkStreamApp {
         }
     }
 
-    pub(super) fn add_imported(&mut self, imported: Imported) {
-        let (Some(stage), Ok(engine)) = (&mut self.stage, &self.engine) else { return };
+    /// Puts on the stage what was read: in a new collection if it is given a name.
+    pub(super) fn add_imported(&mut self, imported: Imported, collection: Option<&str>) {
+        if self.stage.is_none() || self.engine.is_err() {
+            return;
+        }
         // The names are of their owner: only how many go to the log.
         log::info(&format!(
             "Escenas importadas: {}, sin poder traer {} fuentes y con {} por revisar",
@@ -62,7 +78,13 @@ impl SharkStreamApp {
         ));
         self.imported = Some(Report::new(&imported));
         self.notice = None;
+        if let Some(name) = collection {
+            let name = if name.trim().is_empty() { tr("Escenas importadas", "Imported scenes") } else { name };
+            self.add_collection(name, Collection { scenes: imported.scenes, current: 0 });
+            return;
+        }
         self.panel.select(None);
+        let (Some(stage), Ok(engine)) = (&mut self.stage, &self.engine) else { return };
         stage.import(engine, imported.scenes);
         stage.save();
     }
@@ -145,9 +167,10 @@ fn remarks(ui: &mut Ui, title: &str, remarks: &[Remark]) {
     }
 }
 
-/// Asks for a file of scenes with the dialog of Windows, and reads it.
+/// Asks for a file of scenes with the dialog of Windows, and reads it. Also gives
+/// its name.
 #[cfg(windows)]
-fn pick_scenes() -> Option<Result<String, String>> {
+fn pick_scenes() -> Option<(String, Result<String, String>)> {
     let mut dialog = rfd::FileDialog::new()
         .set_title(tr("Elige el archivo de escenas", "Choose the file of scenes"))
         .add_filter(tr("Escenas", "Scenes"), &["json"]);
@@ -158,11 +181,12 @@ fn pick_scenes() -> Option<Result<String, String>> {
         dialog = dialog.set_directory(folder);
     }
     let file = dialog.pick_file()?;
-    Some(std::fs::read_to_string(file).map_err(|error| error.to_string()))
+    let name = file.file_stem().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    Some((name, std::fs::read_to_string(file).map_err(|error| error.to_string())))
 }
 
 #[cfg(not(windows))]
-fn pick_scenes() -> Option<Result<String, String>> {
+fn pick_scenes() -> Option<(String, Result<String, String>)> {
     None
 }
 

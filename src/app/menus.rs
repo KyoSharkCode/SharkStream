@@ -29,6 +29,14 @@ pub enum Command {
     Group(u32, GroupCommand),
     /// The scenes to a file, with the addresses of the web pages or without them.
     Export(bool),
+    /// Scenes from a file, to the current collection or to a new one.
+    Import(bool),
+    /// A new collection, empty or a copy of the current one.
+    NewCollection(bool),
+    RenameCollection,
+    RemoveCollection,
+    /// The current scene to the collection in that place of the list.
+    CopyScene(usize),
     Fit,
     Stretch,
     Centre,
@@ -242,6 +250,19 @@ impl SharkStreamApp {
         let top = point.y.min(ctx.content_rect().bottom() - height).max(0.0);
         menu.at = Self::on_screen(ctx, pos2(point.x, top));
         self.menu = Some(menu);
+    }
+
+    /// A menu with a title and commands, each one available or not.
+    pub(super) fn open_simple_menu(
+        &mut self,
+        ctx: &egui::Context,
+        point: Pos2,
+        title: &str,
+        commands: Vec<(String, Command, bool)>,
+    ) {
+        let commands = commands.into_iter().map(|(label, command, enabled)| item(&label, "", enabled, command));
+        let entries = std::iter::once(Entry::Title(title.to_string())).chain(commands).collect();
+        self.open_menu(ctx, point, entries, None);
     }
 
     /// The menu to add a source, opening at `point` of the window.
@@ -473,6 +494,14 @@ impl SharkStreamApp {
             self.export_scenes(links);
             return;
         }
+        match command {
+            Command::Import(apart) => return self.import_scenes(apart),
+            Command::CopyScene(place) => return self.copy_scene(place),
+            Command::NewCollection(_) | Command::RenameCollection | Command::RemoveCollection => {
+                return self.ask_about_collection(command)
+            }
+            _ => {}
+        }
         let (Some(stage), Ok(engine)) = (&mut self.stage, &self.engine) else { return };
         if let Command::Group(id, command) = command {
             let action = match command {
@@ -596,7 +625,12 @@ impl SharkStreamApp {
             | Command::AddShared(..)
             | Command::AddWebGroup
             | Command::Group(..)
-            | Command::Export(_) => {}
+            | Command::Export(_)
+            | Command::Import(_)
+            | Command::NewCollection(_)
+            | Command::RenameCollection
+            | Command::RemoveCollection
+            | Command::CopyScene(_) => {}
         }
         stage.save();
     }

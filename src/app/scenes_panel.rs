@@ -14,7 +14,7 @@ use sharkstream::scenes::{Canvas, Crop, Effects, Kind, Layer, Placement, Transfo
 
 use super::group_panel::{self, GroupAction};
 use super::web_panel::{self, WebDraft};
-use super::{canvas_edit, panel_frame, small, transparent, Notice, SharkStreamApp};
+use super::{canvas_edit, collections, panel_frame, small, transparent, Notice, SharkStreamApp};
 use crate::engine::{Choice, Engine};
 use crate::icons;
 use crate::stage::Stage;
@@ -41,8 +41,6 @@ pub struct PanelState {
     options: HashMap<&'static str, Vec<Choice>>,
     /// A floating menu asked for in the lists, and where.
     menu_request: Option<(MenuRequest, egui::Pos2)>,
-    /// The button to import scenes was pressed.
-    import_requested: bool,
     /// The page of the chosen web source on each canvas, as it is being written:
     /// given to the engine when the text is done (each change reloads the page).
     pub(super) web: [Option<WebDraft>; 2],
@@ -56,6 +54,8 @@ enum MenuRequest {
     Source(usize),
     Group(u32),
     Export,
+    Import,
+    CopyScene,
 }
 
 /// The new name of a scene, while it is written.
@@ -83,7 +83,6 @@ impl Default for PanelState {
             placing: Canvas::Horizontal,
             options: HashMap::new(),
             menu_request: None,
-            import_requested: false,
             web: [None, None],
             links: String::new(),
         }
@@ -153,8 +152,11 @@ impl SharkStreamApp {
         let (Some(stage), Ok(engine)) = (&mut self.stage, &self.engine) else { return };
         let state = &mut self.panel;
         let mut actions = Vec::new();
+        let mut collection = None;
+        let shelf = &self.shelf;
+        let choose = |ui: &mut Ui| collections::selector(ui, shelf, &self.collection, busy, &mut collection);
 
-        scenes_list(ui, stage, state, busy, &mut actions);
+        scenes_list(ui, stage, state, busy, shelf.entries().len() > 1, choose, &mut actions);
         ui.add_space(super::GAP);
         sources_list(ui, stage, state, &mut actions);
 
@@ -170,16 +172,22 @@ impl SharkStreamApp {
             }
             Some((MenuRequest::Group(id), at)) => self.open_group_menu(ui.ctx(), at, id, self.panel.placing),
             Some((MenuRequest::Export, at)) => self.open_export_menu(ui.ctx(), at),
+            Some((MenuRequest::Import, at)) => self.open_import_menu(ui.ctx(), at),
+            Some((MenuRequest::CopyScene, at)) => self.open_copy_menu(ui.ctx(), at),
             None => {}
         }
-        if std::mem::take(&mut self.panel.import_requested) {
-            self.import_scenes();
+        if let Some(request) = collection {
+            self.collection_request(ui.ctx(), request);
         }
     }
 
     /// The column on the right: the stream information and the chosen source.
     pub(super) fn details_column(&mut self, ui: &mut Ui) {
-        self.stream_information(ui);
+        if self.in_studio() {
+            self.recording_information(ui);
+        } else {
+            self.stream_information(ui);
+        }
         ui.add_space(super::GAP);
 
         let (Some(stage), Ok(engine)) = (&mut self.stage, &self.engine) else { return };
@@ -188,7 +196,7 @@ impl SharkStreamApp {
         let mut request = transparent::Request::default();
         let mut recorder = transparent::Section {
             state: &self.transparent,
-            resolution: self.settings.record_resolution,
+            resolution: self.settings.recording_resolution(),
             half: self.settings.transparent_half,
             request: &mut request,
         };
@@ -258,9 +266,21 @@ pub(super) fn heading(ui: &mut Ui, text: &str, add: impl FnOnce(&mut Ui)) {
     });
 }
 
-fn scenes_list(ui: &mut Ui, stage: &Stage, state: &mut PanelState, busy: bool, actions: &mut Vec<Action>) {
+/// The scenes of the collection, which `choose` lets change. With `several`
+/// collections, a scene can be copied to another.
+fn scenes_list(
+    ui: &mut Ui,
+    stage: &Stage,
+    state: &mut PanelState,
+    busy: bool,
+    several: bool,
+    choose: impl FnOnce(&mut Ui),
+    actions: &mut Vec<Action>,
+) {
     panel_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
+        choose(ui);
+        ui.add_space(4.0);
         heading(ui, tr("Escenas", "Scenes"), |ui| {
             if widgets::icon_button(ui, "mas", tr("Añadir una escena", "Add a scene"), true).clicked() {
                 actions.push(Action::AddScene);
@@ -301,6 +321,13 @@ fn scenes_list(ui: &mut Ui, stage: &Stage, state: &mut PanelState, busy: bool, a
             {
                 actions.push(Action::RemoveScene(stage.current()));
             }
+            if several {
+                let copy = widgets::text_button(ui, tr("Copiar a…", "Copy to…"), theme::TEXTO_SECUNDARIO)
+                    .on_hover_text(tr("Copia la escena actual a otra colección", "Copies the current scene to another collection"));
+                if copy.clicked() {
+                    state.menu_request = Some((MenuRequest::CopyScene, copy.rect.left_bottom()));
+                }
+            }
         });
         ui.horizontal(|ui| {
             let hint = if busy {
@@ -313,8 +340,9 @@ fn scenes_list(ui: &mut Ui, stage: &Stage, state: &mut PanelState, busy: bool, a
             };
             ui.add_enabled_ui(!busy, |ui| {
                 let import = widgets::text_button(ui, tr("Importar escenas", "Import scenes"), theme::TEXTO_SECUNDARIO);
+                let below = import.rect.left_bottom();
                 if import.on_hover_text(hint).on_disabled_hover_text(hint).clicked() {
-                    state.import_requested = true;
+                    state.menu_request = Some((MenuRequest::Import, below));
                 }
             });
             let export = widgets::text_button(ui, tr("Exportar", "Export"), theme::TEXTO_SECUNDARIO)
